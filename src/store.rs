@@ -10,6 +10,59 @@ pub struct StoreInfo {
 struct ActiveStore {
     name: String,
     conn: rusqlite::Connection,
+    file_identity: std::io::Result<FileIdentity>,
+}
+
+#[cfg(unix)]
+type FileIdentity = (u64, u64);
+
+#[cfg(unix)]
+fn file_identity(path: &Path) -> std::io::Result<FileIdentity> {
+    use std::os::unix::fs::MetadataExt;
+
+    // Opening and closing another descriptor could release SQLite's POSIX file locks.
+    let metadata = std::fs::metadata(path)?;
+    Ok((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(windows)]
+type FileIdentity = (u64, [u8; 16]);
+
+#[cfg(windows)]
+fn file_identity(path: &Path) -> std::io::Result<FileIdentity> {
+    use std::mem::{size_of, MaybeUninit};
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileIdInfo, GetFileInformationByHandleEx, FILE_ID_INFO, FILE_READ_ATTRIBUTES,
+    };
+
+    let file = std::fs::File::options()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .open(path)?;
+    let mut info = MaybeUninit::<FILE_ID_INFO>::uninit();
+    // SAFETY: the handle stays open and the buffer is writable for the full structure.
+    let success = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileIdInfo,
+            info.as_mut_ptr().cast(),
+            size_of::<FILE_ID_INFO>() as u32,
+        )
+    };
+    if success == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: on success the API initialized the structure for FileIdInfo.
+    let info = unsafe { info.assume_init() };
+    Ok((info.VolumeSerialNumber, info.FileId.Identifier))
+}
+
+#[cfg(not(any(unix, windows)))]
+type FileIdentity = std::path::PathBuf;
+
+#[cfg(not(any(unix, windows)))]
+fn file_identity(path: &Path) -> std::io::Result<FileIdentity> {
+    std::fs::canonicalize(path)
 }
 
 pub struct StoreManager {
@@ -228,6 +281,7 @@ impl StoreManager {
         self.active_store = Some(ActiveStore {
             name: name.to_string(),
             conn,
+            file_identity: file_identity(&path),
         });
         Ok(())
     }
@@ -333,6 +387,18 @@ impl StoreManager {
         check_not_symlink(&db_path)?;
         if !db_path.exists() {
             return Err(MemoryError::NotFound(name.into()));
+        }
+        if let Some(active) = &self.active_store {
+            let identity_error = |error: &std::io::Error| {
+                tracing::error!(store = name, %error, "Failed to verify store file identity");
+                MemoryError::DeleteFailed("could not verify store file identity".into())
+            };
+            let active_identity = active.file_identity.as_ref().map_err(identity_error)?;
+            let target_identity =
+                file_identity(&db_path).map_err(|error| identity_error(&error))?;
+            if *active_identity == target_identity {
+                return Err(MemoryError::ActiveStoreDeletion(name.into()));
+            }
         }
         for suffix in &[".db-shm", ".db-wal"] {
             let aux = self.base_dir.join(format!("{name}{suffix}"));
@@ -459,6 +525,59 @@ mod tests {
             mgr.delete("default"),
             Err(MemoryError::ActiveStoreDeletion(_))
         ));
+    }
+
+    #[test]
+    fn test_delete_case_variant_preserves_active_store() {
+        let dir = TempDir::new().unwrap();
+        let mut mgr = StoreManager::with_base_dir(dir.path().to_path_buf()).unwrap();
+        mgr.open_default().unwrap();
+        let memory = mgr
+            .db()
+            .unwrap()
+            .insert_memory(&crate::memories::InsertMemoryParams {
+                actor_id: "test",
+                namespace: None,
+                strategy: "semantic",
+                content: "keep this record",
+                metadata: None,
+                source_session_id: None,
+                embedding: None,
+            })
+            .unwrap();
+
+        let uppercase = dir.path().join("DEFAULT.db");
+        if uppercase.exists() {
+            assert!(matches!(
+                mgr.delete("DEFAULT"),
+                Err(MemoryError::ActiveStoreDeletion(_))
+            ));
+        } else {
+            // On a case-sensitive volume, the differently named store is deletable.
+            drop(crate::db::open(&uppercase).unwrap());
+            mgr.delete("DEFAULT").unwrap();
+            assert!(!uppercase.exists());
+        }
+
+        mgr.close_active().unwrap();
+        mgr.open_default().unwrap();
+        let persisted = mgr.db().unwrap().get_memory("test", &memory.id).unwrap();
+        assert_eq!(persisted.content, "keep this record");
+    }
+
+    #[test]
+    fn test_delete_hard_link_to_active_store() {
+        let dir = TempDir::new().unwrap();
+        let mut mgr = StoreManager::with_base_dir(dir.path().to_path_buf()).unwrap();
+        mgr.open_default().unwrap();
+        let alias = dir.path().join("alias.db");
+        std::fs::hard_link(dir.path().join("default.db"), &alias).unwrap();
+
+        assert!(matches!(
+            mgr.delete("alias"),
+            Err(MemoryError::ActiveStoreDeletion(_))
+        ));
+        assert!(alias.exists());
     }
 
     #[test]

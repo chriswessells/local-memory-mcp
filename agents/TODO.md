@@ -24,6 +24,7 @@
 - [x] Component 5: Knowledge graph — design (1 Critical + 2 High resolved), code (26 tests), code review (1 Critical + 1 High fixed), merged
 
 - [x] Component 7: Store management tools — implemented as part of Component 9 MCP server (switch_store, current_store, list_stores, delete_store in tools.rs; StoreManager in store.rs), no separate design/review cycle needed
+- [x] Issue #5: Protect active stores against filename aliases with file identity checks and regression tests.
 
 ## In Progress
 
