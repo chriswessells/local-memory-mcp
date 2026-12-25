@@ -174,7 +174,10 @@ See [CHANGELOG.md](CHANGELOG.md) for the full rename table.
 | `store.switch` | Close current store, open another (creates if new) |
 | `store.current` | Return the active store name |
 | `store.list` | List all stores with file sizes |
-| `store.delete` | Delete a store (cannot delete active) |
+| `store.delete` | Delete a store that is closed in all running server instances |
+
+Upgrade or stop older server instances sharing the same storage directory before using
+`store.delete`. Keep the server's `.store-*.lock` files in place while any instance is running.
 
 ## License
 

@@ -1035,9 +1035,9 @@ impl MemoryServer {
 
     #[tool(
         name = "store.delete",
-        description = "Delete a named store and its auxiliary files. Cannot delete the \
-                       currently active store. Returns {\"deleted\": true} on success, or an \
-                       error if the store is active or not found. Does not require actor_id. \
+        description = "Delete a named store and its auxiliary files. Close the store in all \
+                       server instances before deleting it. Returns {\"deleted\": true} on \
+                       success, or an error if the store is in use or not found. Does not require actor_id. \
                        (Local-only extension.)",
         annotations(title = "Delete store", destructive_hint = true)
     )]

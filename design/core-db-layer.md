@@ -531,6 +531,13 @@ Implemented as manual character checks (no `regex` crate). Returns `MemoryError:
 - Before deleting the database or either sidecar, compare the target file identity with the active identity. Return `ActiveStoreDeletion` for aliases and refuse deletion if identity cannot be established. A distinct file with a case variant of the active name remains deletable.
 - Verify case variants, hard links and persistence after reopening. The guard applies within the current manager. Cross-process deletion is tracked in [#6](https://github.com/chriswessells/local-memory-mcp/issues/6).
 
+**Cross-process store ownership ([#6](https://github.com/chriswessells/local-memory-mcp/issues/6))**:
+- Acquire the directory's advisory lock before resolving a store for open or delete. Existing stores acquire a nonblocking exclusive lock on a separate file keyed by database identity before releasing the directory lock and opening SQLite. For a new store, hold the directory lock until SQLite creates the file and the identity lock is acquired. The identity key gives filename aliases the same lock while allowing distinct stores in the same directory to be used together.
+- Retain the identity lock until after the SQLite connection closes. Process exit releases OS locks even when a lockfile remains. Keep the directory lockfile in place to preserve a single synchronization point. Remove a deleted store's identity lockfile under the directory lock after releasing its handle.
+- Deletion holds the directory lock throughout lookup, acquisition of the identity lock and removal. If another server holds the identity lock, return `StoreLocked` before removing the database, WAL or SHM. Use separate lockfiles to avoid interfering with SQLite's database locks.
+- The protocol coordinates server versions that implement it and share the same storage directory on a filesystem supporting advisory locks. Stop older server processes before using deletion against their stores.
+- Verify two MCP processes, an active store with uncheckpointed WAL data, persistence after the owner closes and successful deletion once the store is closed.
+
 **close_active()** (called on switch — propagates errors):
 1. If active store exists:
    - Execute `PRAGMA wal_checkpoint(TRUNCATE)` — if this fails, return `MemoryError::ConnectionFailed` (data loss risk)

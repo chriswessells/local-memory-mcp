@@ -28,6 +28,8 @@
 
 ## In Progress
 
+- [ ] Issue #6: Coordinate store opens and deletion across servers. Includes an MCP regression test with uncheckpointed WAL data and filename aliases.
+
 - [x] Component 12: Integration & E2E tests — design (2 review rounds, 2 Critical + 11 High resolved), artifact review complete
   - [x] Task 1: Shared helpers + Cargo.toml update (`tests/common/mod.rs`, tokio dev-dep)
   - [x] Task 2: Integration tests — 10 test cases in `tests/integration.rs`
