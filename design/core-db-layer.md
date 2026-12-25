@@ -526,6 +526,11 @@ Implemented as manual character checks (no `regex` crate). Returns `MemoryError:
 5. Open new store via `db::open`
 6. Set as active
 
+**Active store deletion guard ([#5](https://github.com/chriswessells/local-memory-mcp/issues/5))**:
+- Capture the database file identity when opening the store. On Unix use device and inode metadata without opening a second descriptor, which could interfere with SQLite's process-scoped file locks. On Windows use the volume serial number and file ID from a metadata-only handle.
+- Before deleting the database or either sidecar, compare the target file identity with the active identity. Return `ActiveStoreDeletion` for aliases and refuse deletion if identity cannot be established. A distinct file with a case variant of the active name remains deletable.
+- Verify case variants, hard links and persistence after reopening. The guard applies within the current manager. Cross-process deletion is tracked in [#6](https://github.com/chriswessells/local-memory-mcp/issues/6).
+
 **close_active()** (called on switch — propagates errors):
 1. If active store exists:
    - Execute `PRAGMA wal_checkpoint(TRUNCATE)` — if this fails, return `MemoryError::ConnectionFailed` (data loss risk)
