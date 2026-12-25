@@ -64,3 +64,4 @@
 | 2026-04-29 | Component 12 | Added test_namespace_lifecycle + test_session_lifecycle integration tests (Components 6, 8); 153 tests passing, clippy clean | ~10 min |
 | 2026-04-30 | R7: metadata/properties as Value | Design (metadata-as-value.md), design review (5 personas, 9 High resolved), coding (6 files: db.rs, events.rs, memories.rs, sessions.rs, graph.rs, tools.rs), docs; 153 tests passing, clippy clean | ~3 hr |
 | 2026-12-24 | Issue #5 | ~5 min | Added file-identity deletion guard and regression tests. Verified case-sensitive and case-insensitive macOS volumes and the MCP tool response. |
+| 2026-12-25 | Issue #6 | Cross-process store locks and two-server MCP regression test. Confirmed WAL data survives refused deletion. | ~5 min |

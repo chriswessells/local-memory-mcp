@@ -1,3 +1,5 @@
+use std::fs::{File, TryLockError};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::error::MemoryError;
@@ -10,11 +12,16 @@ pub struct StoreInfo {
 struct ActiveStore {
     name: String,
     conn: rusqlite::Connection,
-    file_identity: std::io::Result<FileIdentity>,
+    file_identity: FileIdentity,
+    // Fields drop in declaration order. Keep the lock until SQLite has closed.
+    _store_lock: File,
 }
 
-#[cfg(unix)]
-type FileIdentity = (u64, u64);
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileIdentity {
+    volume: u64,
+    id: u128,
+}
 
 #[cfg(unix)]
 fn file_identity(path: &Path) -> std::io::Result<FileIdentity> {
@@ -22,11 +29,11 @@ fn file_identity(path: &Path) -> std::io::Result<FileIdentity> {
 
     // Opening and closing another descriptor could release SQLite's POSIX file locks.
     let metadata = std::fs::metadata(path)?;
-    Ok((metadata.dev(), metadata.ino()))
+    Ok(FileIdentity {
+        volume: metadata.dev(),
+        id: metadata.ino().into(),
+    })
 }
-
-#[cfg(windows)]
-type FileIdentity = (u64, [u8; 16]);
 
 #[cfg(windows)]
 fn file_identity(path: &Path) -> std::io::Result<FileIdentity> {
@@ -54,15 +61,53 @@ fn file_identity(path: &Path) -> std::io::Result<FileIdentity> {
     }
     // SAFETY: on success the API initialized the structure for FileIdInfo.
     let info = unsafe { info.assume_init() };
-    Ok((info.VolumeSerialNumber, info.FileId.Identifier))
+    Ok(FileIdentity {
+        volume: info.VolumeSerialNumber,
+        id: u128::from_le_bytes(info.FileId.Identifier),
+    })
 }
 
 #[cfg(not(any(unix, windows)))]
-type FileIdentity = std::path::PathBuf;
+fn file_identity(_path: &Path) -> std::io::Result<FileIdentity> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "store file identity is unavailable on this platform",
+    ))
+}
 
-#[cfg(not(any(unix, windows)))]
-fn file_identity(path: &Path) -> std::io::Result<FileIdentity> {
-    std::fs::canonicalize(path)
+fn open_lock_file(path: &Path) -> Result<File, MemoryError> {
+    check_not_symlink(path)?;
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|error| lock_error(path, error))?;
+    if !file
+        .metadata()
+        .map_err(|error| lock_error(path, error))?
+        .is_file()
+    {
+        return Err(MemoryError::InvalidPath(
+            "store lock must be a regular file".into(),
+        ));
+    }
+    Ok(file)
+}
+
+fn lock_error(path: &Path, error: io::Error) -> MemoryError {
+    tracing::error!(lock = %path.display(), %error, "Store lock operation failed");
+    MemoryError::ConnectionFailed("failed to coordinate store access".into())
+}
+
+fn lock_store(path: &Path, name: &str) -> Result<File, MemoryError> {
+    let file = open_lock_file(path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => Err(MemoryError::StoreLocked(name.into())),
+        Err(TryLockError::Error(error)) => Err(lock_error(path, error)),
+    }
 }
 
 pub struct StoreManager {
@@ -114,15 +159,17 @@ fn validate_name(name: &str) -> Result<(), MemoryError> {
 }
 
 fn check_not_symlink(path: &Path) -> Result<(), MemoryError> {
-    if path.exists() {
-        let meta = std::fs::symlink_metadata(path).map_err(|e| {
-            MemoryError::InvalidPath(format!("cannot read metadata for {}: {e}", path.display()))
-        })?;
-        if meta.file_type().is_symlink() {
-            return Err(MemoryError::InvalidPath("store path is a symlink".into()));
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            Err(MemoryError::InvalidPath("store path is a symlink".into()))
         }
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(MemoryError::InvalidPath(format!(
+            "cannot read metadata for {}: {error}",
+            path.display()
+        ))),
     }
-    Ok(())
 }
 
 fn resolve_and_verify(base_dir: &Path, name: &str) -> Result<PathBuf, MemoryError> {
@@ -274,14 +321,44 @@ impl StoreManager {
         self.open_store("default")
     }
 
+    fn lock_directory(&self) -> Result<File, MemoryError> {
+        let path = self.base_dir.join(".store-directory.lock");
+        let file = open_lock_file(&path)?;
+        file.lock().map_err(|error| lock_error(&path, error))?;
+        Ok(file)
+    }
+
+    fn store_lock_path(&self, identity: FileIdentity) -> PathBuf {
+        self.base_dir.join(format!(
+            ".store-{:016x}-{:032x}.lock",
+            identity.volume, identity.id
+        ))
+    }
+
     fn open_store(&mut self, name: &str) -> Result<(), MemoryError> {
         validate_name(name)?;
+        let directory_lock = self.lock_directory()?;
         let path = resolve_and_verify(&self.base_dir, name)?;
-        let conn = crate::db::open(&path)?;
+        let (conn, identity, store_lock) = match file_identity(&path) {
+            Ok(identity) => {
+                let store_lock = lock_store(&self.store_lock_path(identity), name)?;
+                drop(directory_lock);
+                (crate::db::open(&path)?, identity, store_lock)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                // A new database has no identity until SQLite creates it.
+                let conn = crate::db::open(&path)?;
+                let identity = file_identity(&path).map_err(|error| lock_error(&path, error))?;
+                let store_lock = lock_store(&self.store_lock_path(identity), name)?;
+                (conn, identity, store_lock)
+            }
+            Err(error) => return Err(lock_error(&path, error)),
+        };
         self.active_store = Some(ActiveStore {
             name: name.to_string(),
             conn,
-            file_identity: file_identity(&path),
+            file_identity: identity,
+            _store_lock: store_lock,
         });
         Ok(())
     }
@@ -383,23 +460,29 @@ impl StoreManager {
         if self.active_name() == Some(name) {
             return Err(MemoryError::ActiveStoreDeletion(name.into()));
         }
-        let db_path = self.base_dir.join(format!("{name}.db"));
-        check_not_symlink(&db_path)?;
-        if !db_path.exists() {
-            return Err(MemoryError::NotFound(name.into()));
-        }
-        if let Some(active) = &self.active_store {
-            let identity_error = |error: &std::io::Error| {
-                tracing::error!(store = name, %error, "Failed to verify store file identity");
-                MemoryError::DeleteFailed("could not verify store file identity".into())
-            };
-            let active_identity = active.file_identity.as_ref().map_err(identity_error)?;
-            let target_identity =
-                file_identity(&db_path).map_err(|error| identity_error(&error))?;
-            if *active_identity == target_identity {
-                return Err(MemoryError::ActiveStoreDeletion(name.into()));
+        let _directory_lock = self.lock_directory()?;
+        let db_path = resolve_and_verify(&self.base_dir, name)?;
+        let target_identity = match file_identity(&db_path) {
+            Ok(identity) => identity,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(MemoryError::NotFound(name.into()));
             }
+            Err(error) => {
+                tracing::error!(store = name, %error, "Failed to verify store file identity");
+                return Err(MemoryError::DeleteFailed(
+                    "could not verify store file identity".into(),
+                ));
+            }
+        };
+        if self
+            .active_store
+            .as_ref()
+            .is_some_and(|active| active.file_identity == target_identity)
+        {
+            return Err(MemoryError::ActiveStoreDeletion(name.into()));
         }
+        let lock_path = self.store_lock_path(target_identity);
+        let store_lock = lock_store(&lock_path, name)?;
         for suffix in &[".db-shm", ".db-wal"] {
             let aux = self.base_dir.join(format!("{name}{suffix}"));
             if aux.exists() {
@@ -410,6 +493,11 @@ impl StoreManager {
             tracing::error!("Failed to delete store {name}: {e}");
             MemoryError::DeleteFailed(format!("failed to delete store '{name}'"))
         })?;
+        // Keep the directory lock while removing the unlocked identity lockfile.
+        drop(store_lock);
+        if let Err(error) = std::fs::remove_file(&lock_path) {
+            tracing::warn!(lock = %lock_path.display(), %error, "Could not clean up store lockfile");
+        }
         Ok(())
     }
 }

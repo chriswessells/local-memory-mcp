@@ -99,6 +99,77 @@ fn extract_tool_text(resp: &Value) -> Value {
     serde_json::from_str(text).unwrap()
 }
 
+async fn call_tool(proc: &mut ServerProcess, id: u64, name: &str, args: Value) -> Value {
+    send_request(proc, id, "tools/call", tool_call_params(name, args)).await;
+    read_response(proc, id).await
+}
+
+#[tokio::test]
+async fn test_e2e_delete_store_in_use_by_another_server() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut owner = spawn_server(dir.path());
+    mcp_initialize(&mut owner).await;
+    let switched = call_tool(&mut owner, 2, "store.switch", json!({"name": "busy"})).await;
+    assert_eq!(extract_tool_text(&switched)["store"], "busy");
+
+    let created = call_tool(
+        &mut owner,
+        3,
+        "memory.create_memory_record",
+        json!({"actor_id": "a1", "content": "keep the WAL record", "strategy": "semantic"}),
+    )
+    .await;
+    let memory = extract_tool_text(&created);
+    let memory_id = memory["id"].as_str().unwrap();
+    let db = dir.path().join("busy.db");
+    let alias = dir.path().join("alias.db");
+    std::fs::hard_link(&db, &alias).unwrap();
+    let wal = dir.path().join("busy.db-wal");
+    let wal_len = std::fs::metadata(&wal).unwrap().len();
+    assert!(wal_len > 32, "expected uncheckpointed WAL frames");
+
+    let mut other = spawn_server(dir.path());
+    mcp_initialize(&mut other).await;
+    for (id, name) in [(2, "busy"), (3, "alias")] {
+        let rejected = call_tool(&mut other, id, "store.delete", json!({"name": name})).await;
+        assert_eq!(rejected["result"]["isError"], true, "{rejected}");
+        assert!(extract_tool_text(&rejected)["message"]
+            .as_str()
+            .unwrap()
+            .contains("Store is locked by another process"));
+    }
+    assert!(db.is_file());
+    assert!(alias.is_file());
+    assert_eq!(std::fs::metadata(&wal).unwrap().len(), wal_len);
+
+    drop(owner.stdin.take());
+    assert!(timeout(Duration::from_secs(5), owner.child.wait())
+        .await
+        .unwrap()
+        .unwrap()
+        .success());
+    let switched = call_tool(&mut other, 4, "store.switch", json!({"name": "busy"})).await;
+    assert_eq!(extract_tool_text(&switched)["store"], "busy");
+    let persisted = call_tool(
+        &mut other,
+        5,
+        "memory.get_memory_record",
+        json!({"actor_id": "a1", "memory_record_id": memory_id}),
+    )
+    .await;
+    assert_eq!(
+        extract_tool_text(&persisted)["content"],
+        "keep the WAL record"
+    );
+
+    let switched = call_tool(&mut other, 6, "store.switch", json!({"name": "default"})).await;
+    assert_eq!(extract_tool_text(&switched)["store"], "default");
+    let deleted = call_tool(&mut other, 7, "store.delete", json!({"name": "busy"})).await;
+    assert_eq!(extract_tool_text(&deleted)["deleted"], true);
+    assert!(!db.exists());
+    assert!(!wal.exists());
+}
+
 #[tokio::test]
 async fn test_e2e_mcp_lifecycle() {
     let dir = tempfile::TempDir::new().unwrap();
