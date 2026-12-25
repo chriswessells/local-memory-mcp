@@ -25,6 +25,7 @@
 
 - [x] Component 7: Store management tools — implemented as part of Component 9 MCP server (switch_store, current_store, list_stores, delete_store in tools.rs; StoreManager in store.rs), no separate design/review cycle needed
 - [x] Issue #5: Protect active stores against filename aliases with file identity checks and regression tests.
+- [x] Issue #8: Preserve the active store when a switch fails. Verify rollback, checkpointing and aliases through store manager and MCP tests.
 
 ## In Progress
 

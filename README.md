@@ -171,7 +171,7 @@ See [CHANGELOG.md](CHANGELOG.md) for the full rename table.
 
 | Tool | Description |
 |------|-------------|
-| `store.switch` | Close current store, open another (creates if new) |
+| `store.switch` | Switch stores, creating the destination if needed. A failed switch keeps the current store active. |
 | `store.current` | Return the active store name |
 | `store.list` | List all stores with file sizes |
 | `store.delete` | Delete a store that is closed in all running server instances |

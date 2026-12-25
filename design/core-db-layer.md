@@ -425,8 +425,8 @@ impl StoreManager {
     /// Name of the active store. None if disconnected.
     pub fn active_name(&self) -> Option<&str> { ... }
 
-    /// Close the current store (with WAL checkpoint) and open a different one.
-    /// Creates the store file if it doesn't exist.
+    /// Open a different store, then checkpoint and close the current one.
+    /// Creates the store file if it doesn't exist. On error, retains the current store.
     pub fn switch(&mut self, name: &str) -> Result<(), MemoryError> { ... }
 
     /// List all stores: name and file size in bytes.
@@ -518,13 +518,11 @@ Implemented as manual character checks (no `regex` crate). Returns `MemoryError:
 1. `StoreManager::new()` — resolve and create base_dir
 2. `open_default()` — open `default.db` via `db::open`
 
-**Switch**:
-1. Validate name
-2. If same as active store → no-op, return Ok
-3. Call `close_active()` (checkpoint + drop)
-4. Symlink check on new path
-5. Open new store via `db::open`
-6. Set as active
+**Switch ([issue #8](https://github.com/chriswessells/local-memory-mcp/issues/8))**:
+1. Validate the name. If it is the active name, return success without changing stores.
+2. Resolve and validate the destination under the directory lock. If it has the active file's identity, return success and keep the active name.
+3. Acquire the destination ownership lock and open its SQLite connection using the store ownership rules below. Keep the original connection and lock during preparation.
+4. Checkpoint and close the original store through `close_active()`, then activate the prepared destination. If preparation or checkpointing fails, return the error and retain the original store. Release any prepared destination connection and its lock on error.
 
 **Active store deletion guard ([#5](https://github.com/chriswessells/local-memory-mcp/issues/5))**:
 - Capture the database file identity when opening the store. On Unix use device and inode metadata without opening a second descriptor, which could interfere with SQLite's process-scoped file locks. On Windows use the volume serial number and file ID from a metadata-only handle.
@@ -600,9 +598,9 @@ Implemented as manual character checks (no `regex` crate). Returns `MemoryError:
 ### 2.8 Edge Cases
 
 - **`LOCAL_MEMORY_HOME` with `~`**: Not expanded. Rejected by `is_absolute()` check (on Unix, `~/foo` is relative). Error message tells user to use an absolute path.
-- **Base dir deleted while running**: Next `switch` will fail with OS error on `db::open`. Acceptable.
-- **Store file locked by another process**: `PRAGMA locking_mode = EXCLUSIVE` in `db::open` will fail immediately. Returns `ConnectionFailed`.
-- **Switching to the same store**: No-op.
+- **Base dir deleted while running**: A switch to a different store can fail during directory lock acquisition. The active connection is retained.
+- **Store used by another server**: The destination ownership lock returns `StoreLocked` and the original store stays active.
+- **Switching to the same store**: The active name and any validated alias of its file leave the current store open and report the active name.
 - **Symlinks in base_dir**: Detected and rejected before open/delete.
 
 ---
@@ -726,8 +724,8 @@ Also: run `cargo generate-lockfile` and commit `Cargo.lock`.
 
 **Acceptance criteria**:
 - Validates name (length, chars, Windows reserved names)
-- Switching to same store is no-op
-- Calls `close_active()` then opens new store
+- Switching to the same store by name or file identity is a no-op
+- Prepares the destination before calling `close_active()` and retains the active store if either step fails
 - Symlink check on new path
 - Tests: switch to new store, invalid names rejected, reserved names rejected, same-store no-op
 
@@ -899,9 +897,9 @@ Task 5          Task 6           ← both depend on Task 4, can run in parallel
    - Check against Windows reserved names (case-insensitive)
 2. Implement `switch(&mut self, name: &str)`:
    - `validate_name(name)?`
-   - If same as active → return Ok
-   - `self.close_active()?` (propagates checkpoint errors)
-   - `self.open_store(name)`
+   - Return success for the same active name.
+   - Prepare the destination. Return success without switching if its file identity is already active.
+   - Call `self.close_active()?`, then activate the destination. If checkpointing fails, return the error and drop the destination.
 3. Tests:
    - `test_switch_creates_new_store`
    - `test_switch_same_store_noop`
