@@ -105,6 +105,62 @@ async fn call_tool(proc: &mut ServerProcess, id: u64, name: &str, args: Value) -
 }
 
 #[tokio::test]
+async fn test_e2e_switch_reports_active_name_for_same_store_and_aliases() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut proc = spawn_server(dir.path());
+    mcp_initialize(&mut proc).await;
+    let created = call_tool(
+        &mut proc,
+        2,
+        "memory.create_memory_record",
+        json!({"actor_id": "a1", "content": "original memory", "strategy": "semantic"}),
+    )
+    .await;
+    let memory = extract_tool_text(&created);
+    let memory_id = memory["id"].as_str().unwrap();
+    std::fs::hard_link(dir.path().join("default.db"), dir.path().join("alias.db")).unwrap();
+    let uppercase = dir.path().join("DEFAULT.db");
+    let expected_case_name = if uppercase.exists() {
+        "default"
+    } else {
+        drop(local_memory_mcp::db::open(&uppercase).unwrap());
+        "DEFAULT"
+    };
+
+    for (id, destination, active_name) in [
+        (3, "default", "default"),
+        (6, "alias", "default"),
+        (9, "DEFAULT", expected_case_name),
+    ] {
+        let switched = call_tool(&mut proc, id, "store.switch", json!({"name": destination})).await;
+        assert_eq!(switched["result"]["isError"], false, "{switched}");
+        assert_eq!(extract_tool_text(&switched), json!({"store": active_name}));
+        let current = call_tool(&mut proc, id + 1, "store.current", json!({})).await;
+        assert_eq!(extract_tool_text(&current), json!({"store": active_name}));
+        let record = call_tool(
+            &mut proc,
+            id + 2,
+            "memory.get_memory_record",
+            json!({"actor_id": "a1", "memory_record_id": memory_id}),
+        )
+        .await;
+        if active_name == "default" {
+            assert_eq!(extract_tool_text(&record)["content"], "original memory");
+        } else {
+            assert_eq!(record["result"]["isError"], true, "{record}");
+            assert_eq!(extract_tool_text(&record)["code"], "not_found");
+        }
+    }
+
+    drop(proc.stdin.take());
+    assert!(timeout(Duration::from_secs(5), proc.child.wait())
+        .await
+        .unwrap()
+        .unwrap()
+        .success());
+}
+
+#[tokio::test]
 async fn test_e2e_delete_store_in_use_by_another_server() {
     let dir = tempfile::TempDir::new().unwrap();
     let mut owner = spawn_server(dir.path());

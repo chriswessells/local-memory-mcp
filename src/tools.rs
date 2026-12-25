@@ -979,11 +979,12 @@ impl MemoryServer {
         name = "store.switch",
         description = "Switch the active SQLite store, creating it if it does not exist. Use \
                        this to isolate memory across projects, environments, or tenants — each \
-                       store is a separate .db file. The previously active store is \
-                       checkpointed and closed before the switch. Store names must be 1–64 \
-                       alphanumeric characters (plus hyphens/underscores). Idempotent — \
-                       switching to the already-active store is a no-op. Returns the new active \
-                       store name. Does not require actor_id. \
+                       store is a separate .db file. After the destination opens, the server \
+                       checkpoints and closes the current store before activating the destination. \
+                       A failed switch preserves the current store. Store names must be 1–64 \
+                       alphanumeric characters (plus hyphens/underscores). A name that resolves \
+                       to the active store leaves it active. Returns the active store name. \
+                       Does not require actor_id. \
                        (Local-only extension: AgentCore manages a single memory resource per \
                        agent.)",
         annotations(title = "Switch store", idempotent_hint = true)
@@ -994,7 +995,7 @@ impl MemoryServer {
     ) -> Result<String, String> {
         self.run(move |mgr| {
             mgr.switch(&params.name)?;
-            Ok(serde_json::json!({ "store": params.name }))
+            Ok(serde_json::json!({ "store": mgr.active_name() }))
         })
         .await
     }

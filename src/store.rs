@@ -318,7 +318,7 @@ impl StoreManager {
     }
 
     pub fn open_default(&mut self) -> Result<(), MemoryError> {
-        self.open_store("default")
+        self.switch("default")
     }
 
     fn lock_directory(&self) -> Result<File, MemoryError> {
@@ -335,12 +335,19 @@ impl StoreManager {
         ))
     }
 
-    fn open_store(&mut self, name: &str) -> Result<(), MemoryError> {
-        validate_name(name)?;
+    // A validated destination with the active file identity needs no second open.
+    fn prepare_store(&self, name: &str) -> Result<Option<ActiveStore>, MemoryError> {
         let directory_lock = self.lock_directory()?;
         let path = resolve_and_verify(&self.base_dir, name)?;
         let (conn, identity, store_lock) = match file_identity(&path) {
             Ok(identity) => {
+                if self
+                    .active_store
+                    .as_ref()
+                    .is_some_and(|active| active.file_identity == identity)
+                {
+                    return Ok(None);
+                }
                 let store_lock = lock_store(&self.store_lock_path(identity), name)?;
                 drop(directory_lock);
                 (crate::db::open(&path)?, identity, store_lock)
@@ -354,13 +361,12 @@ impl StoreManager {
             }
             Err(error) => return Err(lock_error(&path, error)),
         };
-        self.active_store = Some(ActiveStore {
+        Ok(Some(ActiveStore {
             name: name.to_string(),
             conn,
             file_identity: identity,
             _store_lock: store_lock,
-        });
-        Ok(())
+        }))
     }
 
     pub fn db(&self) -> Result<&dyn crate::db::Db, MemoryError> {
@@ -403,13 +409,18 @@ impl StoreManager {
         self.active_store = None;
     }
 
+    /// Opens the destination before closing the current store.
+    /// A failed switch or an alias of the active file leaves the current store active.
     pub fn switch(&mut self, name: &str) -> Result<(), MemoryError> {
         validate_name(name)?;
         if self.active_name() == Some(name) {
             return Ok(());
         }
-        self.close_active()?;
-        self.open_store(name)
+        if let Some(destination) = self.prepare_store(name)? {
+            self.close_active()?;
+            self.active_store = Some(destination);
+        }
+        Ok(())
     }
 
     pub fn list(&self) -> Result<Vec<StoreInfo>, MemoryError> {
@@ -531,7 +542,28 @@ impl Drop for StoreManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::memories::InsertMemoryParams;
     use tempfile::TempDir;
+
+    fn remember(mgr: &StoreManager, content: &str) -> String {
+        mgr.db()
+            .unwrap()
+            .insert_memory(&InsertMemoryParams {
+                actor_id: "test",
+                namespace: None,
+                strategy: "semantic",
+                content,
+                metadata: None,
+                source_session_id: None,
+                embedding: None,
+            })
+            .unwrap()
+            .id
+    }
+
+    fn recall(mgr: &StoreManager, id: &str) -> String {
+        mgr.db().unwrap().get_memory("test", id).unwrap().content
+    }
 
     #[test]
     fn test_open_default() {
@@ -578,6 +610,110 @@ mod tests {
     }
 
     #[test]
+    fn test_switch_to_corrupt_store_preserves_original_reads_and_writes() {
+        let dir = TempDir::new().unwrap();
+        let mut mgr = StoreManager::with_base_dir(dir.path().to_path_buf()).unwrap();
+        mgr.open_default().unwrap();
+        let original = remember(&mgr, "before corrupt switch");
+        std::fs::write(dir.path().join("corrupt.db"), b"not a SQLite database").unwrap();
+
+        assert!(matches!(
+            mgr.switch("corrupt"),
+            Err(MemoryError::ConnectionFailed(message)) if message == "failed to configure database"
+        ));
+        assert_eq!(mgr.active_name(), Some("default"));
+        assert_eq!(recall(&mgr, &original), "before corrupt switch");
+        let subsequent = remember(&mgr, "after corrupt switch");
+        assert_eq!(recall(&mgr, &subsequent), "after corrupt switch");
+    }
+
+    #[test]
+    fn test_switch_to_locked_store_preserves_original_reads_and_writes() {
+        let dir = TempDir::new().unwrap();
+        let mut mgr = StoreManager::with_base_dir(dir.path().to_path_buf()).unwrap();
+        mgr.open_default().unwrap();
+        let original = remember(&mgr, "before locked switch");
+        let mut other = StoreManager::with_base_dir(dir.path().to_path_buf()).unwrap();
+        other.switch("busy").unwrap();
+
+        assert!(matches!(
+            mgr.switch("busy"),
+            Err(MemoryError::StoreLocked(name)) if name == "busy"
+        ));
+        assert_eq!(mgr.active_name(), Some("default"));
+        assert_eq!(recall(&mgr, &original), "before locked switch");
+        let subsequent = remember(&mgr, "after locked switch");
+        assert_eq!(recall(&mgr, &subsequent), "after locked switch");
+    }
+
+    #[test]
+    fn test_switch_to_existing_store_checkpoints_and_releases_original() {
+        let dir = TempDir::new().unwrap();
+        let mut mgr = StoreManager::with_base_dir(dir.path().to_path_buf()).unwrap();
+        mgr.open_default().unwrap();
+        let original = remember(&mgr, "persisted from the original WAL");
+
+        let mut other = StoreManager::with_base_dir(dir.path().to_path_buf()).unwrap();
+        other.switch("work").unwrap();
+        let destination = remember(&other, "already in the destination");
+        other.close_active().unwrap();
+
+        let wal = dir.path().join("default.db-wal");
+        assert!(std::fs::metadata(&wal).unwrap().len() > 32);
+        mgr.switch("work").unwrap();
+        assert_eq!(mgr.active_name(), Some("work"));
+        match std::fs::metadata(&wal) {
+            Ok(metadata) => assert_eq!(metadata.len(), 0, "old WAL was not truncated"),
+            Err(error) => assert_eq!(error.kind(), io::ErrorKind::NotFound),
+        }
+        assert_eq!(recall(&mgr, &destination), "already in the destination");
+
+        other.open_default().unwrap();
+        assert_eq!(recall(&other, &original), "persisted from the original WAL");
+    }
+
+    #[test]
+    fn test_switch_releases_prepared_destination_when_checkpoint_fails() {
+        let dir = TempDir::new().unwrap();
+        let mut mgr = StoreManager::with_base_dir(dir.path().to_path_buf()).unwrap();
+        mgr.open_default().unwrap();
+        let original = remember(&mgr, "persisted before checkpoint failure");
+        // A write transaction on the same connection prevents a WAL checkpoint.
+        mgr.active_store
+            .as_ref()
+            .unwrap()
+            .conn
+            .execute_batch("BEGIN IMMEDIATE")
+            .unwrap();
+
+        assert!(matches!(
+            mgr.switch("work"),
+            Err(MemoryError::ConnectionFailed(message)) if message.starts_with("WAL checkpoint failed:")
+        ));
+        assert_eq!(mgr.active_name(), Some("default"));
+        assert_eq!(
+            recall(&mgr, &original),
+            "persisted before checkpoint failure"
+        );
+        assert!(
+            dir.path().join("work.db").is_file(),
+            "destination was not prepared"
+        );
+
+        let mut other = StoreManager::with_base_dir(dir.path().to_path_buf()).unwrap();
+        other.switch("work").unwrap();
+        assert_eq!(other.active_name(), Some("work"));
+        mgr.active_store
+            .as_ref()
+            .unwrap()
+            .conn
+            .execute_batch("ROLLBACK")
+            .unwrap();
+        let subsequent = remember(&mgr, "after checkpoint failure");
+        assert_eq!(recall(&mgr, &subsequent), "after checkpoint failure");
+    }
+
+    #[test]
     fn test_switch_invalid_name() {
         let dir = TempDir::new().unwrap();
         let mut mgr = StoreManager::with_base_dir(dir.path().to_path_buf()).unwrap();
@@ -586,11 +722,14 @@ mod tests {
             mgr.switch("../evil"),
             Err(MemoryError::InvalidName(_))
         ));
+        assert_eq!(mgr.active_name(), Some("default"));
         assert!(matches!(mgr.switch(""), Err(MemoryError::InvalidName(_))));
+        assert_eq!(mgr.active_name(), Some("default"));
         assert!(matches!(
             mgr.switch(&"a".repeat(65)),
             Err(MemoryError::InvalidName(_))
         ));
+        assert_eq!(mgr.active_name(), Some("default"));
     }
 
     #[test]
@@ -689,6 +828,7 @@ mod tests {
         std::os::windows::fs::symlink_file(&target, &link).unwrap();
         let result = mgr.switch("evil");
         assert!(matches!(result, Err(MemoryError::InvalidPath(_))));
+        assert_eq!(mgr.active_name(), Some("default"));
     }
 
     #[test]
