@@ -172,3 +172,7 @@ Capture what went wrong, what surprised us, and what we'd do differently.
 ## Issue #12 — Documentation evidence
 
 - The legacy provenance builder excluded the handoff guide and README. The named run declared both documentation deliverables, repeated verification and review, and completed with all six criteria traced. [Graph Engineering Agents issue #6](https://github.com/chriswessells/graph-engineering-agents/issues/6)
+
+## Issue #9 — Named run reporting
+
+- Named resume returned DAG status `approved` for active and completed runs. The initiation handoff also omitted the enforced cross-run prerequisite. The authoritative wave status and provenance verified completion. [Graph Engineering Agents issue #9](https://github.com/chriswessells/graph-engineering-agents/issues/9)
