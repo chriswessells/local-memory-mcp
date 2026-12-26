@@ -105,6 +105,93 @@ async fn call_tool(proc: &mut ServerProcess, id: u64, name: &str, args: Value) -
 }
 
 #[tokio::test]
+async fn test_e2e_vector_recall_preserves_top_k_and_score_after_filtering() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut proc = spawn_server(dir.path());
+    mcp_initialize(&mut proc).await;
+
+    for (id, distance) in [(2, 1.0), (3, 2.0), (4, 3.0), (5, 4.0)] {
+        let mut embedding = vec![0.0; 384];
+        embedding[0] = distance;
+        let response = call_tool(
+            &mut proc,
+            id,
+            "memory.create_memory_record",
+            json!({
+                "actor_id": "other", "content": "closer record", "strategy": "semantic", "embedding": embedding
+            }),
+        )
+        .await;
+        assert_eq!(response["result"]["isError"], false, "{response}");
+    }
+    let mut embedding = vec![0.0; 384];
+    embedding[0] = 3.0;
+    embedding[1] = 4.0;
+    let response = call_tool(
+        &mut proc,
+        6,
+        "memory.create_memory_record",
+        json!({
+            "actor_id": "a1", "content": "eligible record", "strategy": "semantic", "embedding": embedding
+        }),
+    )
+    .await;
+    assert_eq!(response["result"]["isError"], false, "{response}");
+    let eligible = extract_tool_text(&response);
+    let query = vec![0.0; 384];
+
+    for top_k in [1, 2] {
+        let response = call_tool(
+            &mut proc,
+            6 + top_k,
+            "memory.retrieve_memory_records",
+            json!({"actor_id": "a1", "embedding": &query, "top_k": top_k}),
+        )
+        .await;
+        assert_eq!(response["result"]["isError"], false, "{response}");
+        let value = extract_tool_text(&response);
+        let hits = value.as_array().unwrap();
+        assert_eq!(hits.len(), 1, "top_k={top_k}");
+        let mut hit = hits[0].clone();
+        let score = hit.as_object_mut().unwrap().remove("score").unwrap();
+        assert!((score.as_f64().unwrap() - 1.0 / 6.0).abs() < 1e-10);
+        assert_eq!(hit, eligible);
+    }
+
+    embedding[1] = 0.0;
+    embedding[0] = 6.0;
+    let added = call_tool(
+        &mut proc,
+        9,
+        "memory.create_memory_record",
+        json!({
+            "actor_id": "a1", "content": "farther eligible record", "strategy": "semantic", "embedding": embedding
+        }),
+    )
+    .await;
+    assert_eq!(added["result"]["isError"], false, "{added}");
+    let capped = call_tool(
+        &mut proc,
+        10,
+        "memory.retrieve_memory_records",
+        json!({"actor_id": "a1", "embedding": &query, "top_k": 1}),
+    )
+    .await;
+    assert_eq!(capped["result"]["isError"], false, "{capped}");
+    let capped = extract_tool_text(&capped);
+    let hits = capped.as_array().unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0]["id"], eligible["id"]);
+
+    drop(proc.stdin.take());
+    assert!(timeout(Duration::from_secs(5), proc.child.wait())
+        .await
+        .unwrap()
+        .unwrap()
+        .success());
+}
+
+#[tokio::test]
 async fn test_e2e_switch_reports_active_name_for_same_store_and_aliases() {
     let dir = tempfile::TempDir::new().unwrap();
     let mut proc = spawn_server(dir.path());

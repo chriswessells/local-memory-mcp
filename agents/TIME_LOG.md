@@ -66,3 +66,4 @@
 | 2026-12-24 | Issue #5 | ~5 min | Added file-identity deletion guard and regression tests. Verified case-sensitive and case-insensitive macOS volumes and the MCP tool response. |
 | 2026-12-25 | Issue #6 | Cross-process store locks and two-server MCP regression test. Confirmed WAL data survives refused deletion. | ~5 min |
 | 2026-12-25 | Issue #8 | Specification, design, implementation, regression testing and independent review for store-switch recovery. | ~10 min |
+| 2026-12-25 | Issue #7 | Specification, design, implementation, regression testing and independent review for filtered vector retrieval. | ~11 min |

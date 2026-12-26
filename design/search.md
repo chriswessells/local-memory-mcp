@@ -17,11 +17,11 @@ This component does NOT include:
 
 ---
 
-## Design Review Resolutions (Round 1)
+## Original Design Review Resolutions (Round 1)
 
 ### High
 
-- **H1 — Vector over-fetch starvation with fixed multiplier** (4 reviewers): Replaced magic `limit * 4` with named constants `VECTOR_OVERFETCH_FACTOR = 4` and `MAX_K_OVERFETCH = 1000`. Documented the known limitation for multi-actor stores.
+- **H1 — Vector over-fetch starvation with fixed multiplier** (4 reviewers): Replaced magic `limit * 4` with named constants `VECTOR_OVERFETCH_FACTOR = 4` and `MAX_K_OVERFETCH = 1000`. The original design documented starvation as a limitation for multi-actor stores. [Issue #7](design-issue-7-filtered-vector-search.md) adds exact ranking when the bounded query underfills.
 - **H5 — Silent hybrid fallback to vector-only**: Added `tracing::warn!` when hybrid search falls back to vector-only due to empty sanitized query.
 - **H6 — Db trait method signatures have high arity**: Introduced `SearchFtsParams` and `SearchVectorParams` structs, consistent with existing `ListMemoriesParams`/`GetEventsParams` pattern. Makes trait extensible without signature changes.
 - **H7 — No token count cap in sanitize_fts_query**: Added `MAX_FTS_TOKENS = 64` cap via `.take()` in the sanitization pipeline. Added `MAX_QUERY_LEN = 4096` for query string length validation. Prevents DoS via expensive FTS5 queries.
@@ -41,7 +41,7 @@ See TODO.md backlog section.
 
 ---
 
-## Design Review Resolutions (Round 2)
+## Original Design Review Resolutions (Round 2)
 
 ### High
 
@@ -231,81 +231,12 @@ LIMIT :limit
 
 ### search_vector
 
-sqlite-vec provides KNN search via a special query syntax on `vec0` virtual tables:
+The query returns the closest eligible embeddings up to the requested limit. Both paths apply the same bound actor, validity, exact namespace or escaped namespace prefix, and strategy predicates. See the [filtered vector search design](design-issue-7-filtered-vector-search.md) for the decision and test coverage.
 
-```sql
-SELECT m.id, m.actor_id, m.namespace, m.strategy, m.content, m.metadata,
-       m.source_session_id, m.is_valid, m.superseded_by, m.created_at, m.updated_at,
-       v.distance
-FROM memory_vec v
-JOIN memories m ON v.memory_id = m.id
-WHERE v.embedding MATCH :query_embedding
-  AND k = :k
-  AND m.actor_id = :actor_id
-  AND m.is_valid = 1
-  [AND m.namespace = :namespace]
-  [AND m.namespace LIKE :namespace_prefix ESCAPE '\']
-  [AND m.strategy = :strategy]
-ORDER BY v.distance
-LIMIT :limit
-```
+1. **Bounded nearest-neighbor query.** sqlite-vec's `vec0` query ranks the global nearest neighbors before relational filters apply. Request up to `min(limit.saturating_mul(VECTOR_OVERFETCH_FACTOR), MAX_K_OVERFETCH)` candidates, join against `memories`, then filter and take the nearest eligible rows. The multiplier is 4 and the cap is 1,000. Return this result only if it fills the requested limit. When this path fills the page, no vector outside its candidate window is strictly closer than the last result. Skip this path when the requested limit exceeds the cap.
+2. **Exact filtered query.** If the bounded query returns too few eligible records, replace that result with an exact ranking over all eligible embeddings. Start from the relational memory scope, look up embeddings in `memory_vec` by ID, and calculate `vec_distance_l2` for each matching embedding. Rank IDs and distances before loading the full records, then return them ordered by ascending distance. The join excludes memories without embeddings. The result limit applies after filtering and ranking, and the bounded candidate cap does not apply to this path.
 
-**Important constraint**: sqlite-vec's `vec0` KNN query (`embedding MATCH` + `k = N`) returns the top-K nearest neighbors *before* any additional WHERE filters are applied. This means post-filters (actor_id, namespace, strategy, is_valid) reduce the result set below K.
-
-**Mitigation**: Over-fetch by requesting more candidates from the vector index, then apply filters and take the first `limit` results.
-
-```rust
-/// Over-fetch multiplier for vector KNN queries. Since sqlite-vec applies
-/// post-filters after KNN, we request more candidates to compensate for
-/// rows filtered out by actor_id, namespace, strategy, and is_valid.
-const VECTOR_OVERFETCH_FACTOR: u32 = 4;
-
-/// Hard cap on KNN candidates regardless of limit * factor.
-/// Bounds worst-case memory and CPU usage for large limit values.
-const MAX_K_OVERFETCH: u32 = 1000;
-```
-
-The over-fetch `k` is computed as: `k = min(limit * VECTOR_OVERFETCH_FACTOR, MAX_K_OVERFETCH)`.
-
-**Known limitation**: In stores shared by many actors, the global vector index may contain mostly other actors' embeddings. The fixed over-fetch multiplier may not retrieve enough candidates for the queried actor, resulting in fewer results than `limit`. This is a correctness tradeoff — the alternative (unbounded over-fetch or iterative retry) risks unbounded resource usage. For best results, use single-actor stores or keep the actor population small per store.
-
-**Distance metric**: sqlite-vec `vec0` defaults to L2 (Euclidean) distance. For normalized embeddings (which most sentence transformers produce), L2 distance and cosine distance are monotonically related: `L2² = 2 - 2·cos(θ)`. We convert to a similarity score: `score = 1.0 / (1.0 + distance)` so higher = more similar, matching FTS5 convention.
-
-**Revised SQL** (accounting for over-fetch):
-
-```sql
--- Step 1: KNN from vec0 (no post-filters possible inside vec0 query)
-SELECT v.memory_id, v.distance
-FROM memory_vec v
-WHERE v.embedding MATCH :query_embedding
-  AND k = :k_overfetch
-
--- Step 2: Join + filter (in application code or as a CTE)
-```
-
-Implementation approach — two-step query:
-1. Query `memory_vec` for top `k_overfetch` nearest neighbors (returns `memory_id` + `distance`), where `k_overfetch = min(limit * VECTOR_OVERFETCH_FACTOR, MAX_K_OVERFETCH)`
-2. Join results against `memories` table with all filters, take first `limit`
-
-```sql
-WITH knn AS (
-    SELECT memory_id, distance
-    FROM memory_vec
-    WHERE embedding MATCH :query_embedding AND k = :k_overfetch
-)
-SELECT m.id, m.actor_id, m.namespace, m.strategy, m.content, m.metadata,
-       m.source_session_id, m.is_valid, m.superseded_by, m.created_at, m.updated_at,
-       knn.distance
-FROM knn
-JOIN memories m ON knn.memory_id = m.id
-WHERE m.actor_id = :actor_id
-  AND m.is_valid = 1
-  [AND m.namespace = :namespace]
-  [AND m.namespace LIKE :namespace_prefix ESCAPE '\']
-  [AND m.strategy = :strategy]
-ORDER BY knn.distance ASC
-LIMIT :limit
-```
+Both paths use L2 distance and keep equal-distance ordering unspecified. At the recall layer, vector-only scoring stays `1.0 / (1.0 + distance.max(0.0))` so higher scores are more relevant. The search still uses the existing embedding representation and database schema.
 
 ### Embedding serialization
 
@@ -324,8 +255,8 @@ When both `query` and `embedding` are provided, `recall()` runs both searches an
 **Why RRF**: FTS5 BM25 scores and vector distances are on incomparable scales. RRF is a simple, parameter-free rank fusion method that only uses ordinal positions, not raw scores. It's widely used in information retrieval (Cormack et al., 2009).
 
 **Algorithm**:
-1. Run `search_fts` with `limit * 2` (over-fetch for better fusion)
-2. Run `search_vector` with `limit * 2`
+1. Run `search_fts` with `fetch_limit = (limit * 2).min(MAX_PAGE_LIMIT)` to improve fusion.
+2. Run `search_vector` with the same `fetch_limit`. Its result contains up to that many eligible nearest neighbors.
 3. For each memory appearing in either result set, compute:
    ```
    rrf_score = Σ 1 / (k + rank_i)
@@ -425,14 +356,13 @@ pub fn recall(db: &dyn Db, params: &RecallParams<'_>) -> Result<Vec<SearchResult
                 limit,
             })?;
             Ok(results.into_iter()
-                .map(|(m, dist)| SearchResult { memory: m, score: 1.0 / (1.0 + dist) })
+                .map(|(m, dist)| SearchResult { memory: m, score: 1.0 / (1.0 + dist.max(0.0)) })
                 .collect())
         }
         (Some(query), Some(embedding)) => {
             // Hybrid: RRF
             // Over-fetch for better fusion quality. Capped to bound resource usage.
-            // Note: search_vector internally over-fetches by VECTOR_OVERFETCH_FACTOR,
-            // so effective KNN k = min(fetch_limit * VECTOR_OVERFETCH_FACTOR, MAX_K_OVERFETCH).
+            // Vector search fills this limit with eligible neighbors when enough exist.
             let fetch_limit = (limit * 2).min(MAX_PAGE_LIMIT);
             let sanitized = sanitize_fts_query(query);
 
@@ -463,7 +393,7 @@ pub fn recall(db: &dyn Db, params: &RecallParams<'_>) -> Result<Vec<SearchResult
                 tracing::warn!("hybrid search: FTS query sanitized to empty, falling back to vector-only");
                 let results = vec_results.into_iter()
                     .take(limit as usize)
-                    .map(|(m, dist)| SearchResult { memory: m, score: 1.0 / (1.0 + dist) })
+                    .map(|(m, dist)| SearchResult { memory: m, score: 1.0 / (1.0 + dist.max(0.0)) })
                     .collect();
                 return Ok(results);
             }
@@ -498,7 +428,7 @@ pub fn recall(db: &dyn Db, params: &RecallParams<'_>) -> Result<Vec<SearchResult
 
 2. **No embeddings stored**: Vector search returns empty results. Not an error.
 
-3. **Over-fetch returns fewer than limit**: Normal — there aren't enough matching memories.
+3. **The bounded vector query returns fewer than the limit**: Re-run ranking over all eligible embeddings. A successful vector search returns fewer records if fewer eligible embeddings exist than the requested limit.
 
 4. **Duplicate memories in hybrid**: RRF naturally handles this — a memory appearing in both lists gets a higher combined score.
 
@@ -508,7 +438,9 @@ pub fn recall(db: &dyn Db, params: &RecallParams<'_>) -> Result<Vec<SearchResult
 
 ---
 
-## Implementation Plan
+## Original Implementation Plan
+
+This plan documents the initial search component. The [filtered vector search design](design-issue-7-filtered-vector-search.md) supersedes its bounded-only vector ranking.
 
 | # | Task | Acceptance Criteria |
 |---|------|-------------------|
@@ -522,7 +454,7 @@ pub fn recall(db: &dyn Db, params: &RecallParams<'_>) -> Result<Vec<SearchResult
 
 ---
 
-## DAG
+## Original Component DAG
 
 ```
 [1: Data types + wire module]     [2: Db trait signatures]
@@ -545,7 +477,9 @@ Tasks 3, 4, 5 can run in parallel after tasks 1 and 2.
 
 ---
 
-## Sub-Agent Instructions
+## Original Sub-Agent Instructions
+
+These instructions record the initial implementation. The [current vector query](#search_vector) supersedes Step 4's bounded-only approach.
 
 ### Pre-conditions
 - `cargo check` and `cargo test` pass on current main
