@@ -180,3 +180,7 @@ Capture what went wrong, what surprised us, and what we'd do differently.
 ## Issue #14 — Criterion evidence
 
 - A run can require both deterministic tests and a reviewed live observation report. Named provenance attaches wave-wide evidence to every criterion, so a disposable copy still validated after the live report and its reference were removed. Independently check those criterion-specific artifacts. [Graph Engineering Agents issue #12](https://github.com/chriswessells/graph-engineering-agents/issues/12)
+
+## Issue #16 — Current evidence for historical prerequisites
+
+- Content-bound quality, review, and criterion evidence worked on the new run. A changed skill file invalidated the shared evidence in a disposable copy. A missing criterion binding invalidated only AC-6. The prerequisite handoff showed the historical `issue-14:1` pin but omitted that newer validation could not verify its older reports. [Graph Engineering Agents issue #14](https://github.com/chriswessells/graph-engineering-agents/issues/14)

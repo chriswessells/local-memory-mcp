@@ -576,6 +576,270 @@ async fn call_ok_tool(proc: &mut ServerProcess, id: u64, name: &str, args: Value
     extract_tool_text(&response)
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SkillExampleCall {
+    name: String,
+    arguments: Value,
+}
+
+impl SkillExampleCall {
+    async fn call(&self, proc: &mut ServerProcess, id: u64) -> Value {
+        call_ok_tool(proc, id, &self.name, self.arguments.clone()).await
+    }
+}
+
+fn persistent_memory_examples() -> Vec<SkillExampleCall> {
+    let mut calls = Vec::new();
+    for document in [
+        include_str!("../skills/persistent-memory/SKILL.md"),
+        include_str!("../skills/persistent-memory/references/examples.md"),
+    ] {
+        let mut lines = document.lines();
+        while let Some(line) = lines.next() {
+            if line.trim() == "```json" {
+                let mut json = String::new();
+                let mut closed = false;
+                for line in lines.by_ref() {
+                    if line.trim() == "```" {
+                        closed = true;
+                        break;
+                    }
+                    json.push_str(line);
+                    json.push('\n');
+                }
+                assert!(closed, "skill example JSON fence must close");
+                let value: Value = serde_json::from_str(&json).expect("invalid skill example JSON");
+                match value {
+                    Value::Array(items) => {
+                        assert!(!items.is_empty(), "skill example must contain a call");
+                        calls.extend(items.into_iter().map(|item| {
+                            serde_json::from_value(item).expect("invalid skill example call")
+                        }));
+                    }
+                    value => calls.push(serde_json::from_value(value).expect("invalid skill call")),
+                }
+            }
+        }
+    }
+    calls
+}
+
+fn matches_skill_argument(schema: &Value, root: &Value, value: &Value) -> bool {
+    if let Some(reference) = schema["$ref"].as_str() {
+        let pointer = reference
+            .strip_prefix('#')
+            .expect("expected a local schema reference");
+        return matches_skill_argument(
+            root.pointer(pointer).expect("unresolved schema reference"),
+            root,
+            value,
+        );
+    }
+    if let Some(variants) = schema["anyOf"].as_array() {
+        return variants
+            .iter()
+            .any(|variant| matches_skill_argument(variant, root, value));
+    }
+    let matches_type = |kind: &Value| match kind.as_str() {
+        Some("string") => value.is_string(),
+        Some("integer") => value.is_i64() || value.is_u64(),
+        Some("boolean") => value.is_boolean(),
+        Some("null") => value.is_null(),
+        _ => panic!("unsupported skill example field type: {kind}"),
+    };
+    let type_ok = match &schema["type"] {
+        Value::Array(types) => types.iter().any(matches_type),
+        Value::String(_) => matches_type(&schema["type"]),
+        Value::Null => schema["enum"].is_array(),
+        actual => panic!("unsupported skill example field schema: {actual}"),
+    };
+    type_ok
+        && schema["enum"]
+            .as_array()
+            .is_none_or(|options| options.contains(value))
+}
+
+#[tokio::test]
+async fn test_e2e_persistent_memory_skill_examples() {
+    let mut calls = persistent_memory_examples();
+    assert_eq!(
+        calls
+            .iter()
+            .map(|call| call.name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "store.current",
+            "memory.retrieve_memory_records",
+            "memory.list_memory_records",
+            "memory.update_memory_record",
+            "memory.list_memory_records",
+            "memory.create_memory_record",
+            "memory.list_memory_records",
+            "graph.create_edge",
+        ]
+    );
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut proc = spawn_server(dir.path());
+    assert!(mcp_initialize(&mut proc).await["result"].is_object());
+    send_request(&mut proc, 2, "tools/list", json!({})).await;
+    let discovery = read_response(&mut proc, 2).await;
+    let tools = discovery["result"]["tools"].as_array().unwrap();
+    for call in &calls {
+        let schema = &tools
+            .iter()
+            .find(|tool| tool["name"] == call.name)
+            .unwrap_or_else(|| panic!("published tool unavailable: {}", call.name))["inputSchema"];
+        let arguments = call
+            .arguments
+            .as_object()
+            .expect("arguments must be an object");
+        for field in schema["required"].as_array().into_iter().flatten() {
+            assert!(
+                arguments.contains_key(field.as_str().unwrap()),
+                "{} missing required field {field}",
+                call.name
+            );
+        }
+        for (field, value) in arguments {
+            let field_schema = schema["properties"]
+                .get(field)
+                .unwrap_or_else(|| panic!("{} does not declare {field}", call.name));
+            assert!(
+                matches_skill_argument(field_schema, schema, value),
+                "{} has invalid {field}: {value}",
+                call.name
+            );
+        }
+    }
+
+    assert_eq!(calls[0].call(&mut proc, 3).await["store"], "default");
+    const ACTOR: &str = "scout-a";
+    const PROJECT: &str = "/project/scout/release";
+    const OLD_HANDOFF: &str = "Scout archive handoff. Archive format approval is pending.";
+    const OLD_PREFERENCE: &str = "Use paragraphs in Scout release notes.";
+    let seeds = [
+        (ACTOR, PROJECT, "summarization", OLD_HANDOFF),
+        (
+            "scout-b",
+            PROJECT,
+            "semantic",
+            "Other actor archive decision.",
+        ),
+        (
+            ACTOR,
+            "/project/scout-other/release",
+            "semantic",
+            "Other project archive decision.",
+        ),
+        (ACTOR, PROJECT, "user_preference", OLD_PREFERENCE),
+    ];
+    let mut records = Vec::new();
+    for (index, (actor, project, strategy, content)) in seeds.into_iter().enumerate() {
+        records.push(
+            call_ok_tool(
+                &mut proc,
+                4 + index as u64,
+                "memory.create_memory_record",
+                json!({"actor_id":actor,"namespace":project,"strategy":strategy,"content":content}),
+            )
+            .await,
+        );
+    }
+    let resumed = calls[1].call(&mut proc, 8).await;
+    let resumed = resumed.as_array().unwrap();
+    assert_eq!(resumed.len(), 1);
+    assert_eq!(resumed[0]["id"], records[0]["id"]);
+    assert_eq!(resumed[0]["content"], OLD_HANDOFF);
+    let mut fresh_recall = calls[1].arguments.clone();
+    fresh_recall["namespace"] = json!("/project/scout-fresh/release");
+    assert_eq!(
+        call_ok_tool(&mut proc, 9, &calls[1].name, fresh_recall).await,
+        json!([])
+    );
+
+    let active = calls[2].call(&mut proc, 10).await;
+    let active = active.as_array().unwrap();
+    assert_eq!(active.len(), 2);
+    assert!(active.contains(&records[0]) && active.contains(&records[3]));
+    let target = active
+        .iter()
+        .find(|record| record["content"] == OLD_PREFERENCE)
+        .unwrap();
+    assert_eq!(calls[3].arguments["memory_record_id"], "PREFERENCE_ID");
+    calls[3].arguments["memory_record_id"] = target["id"].clone();
+    let replacement = calls[3].call(&mut proc, 11).await;
+    assert_ne!(replacement["id"], target["id"]);
+    assert_eq!(replacement["actor_id"], ACTOR);
+    assert_eq!(replacement["namespace"], PROJECT);
+    assert_eq!(replacement["content"], calls[3].arguments["new_content"]);
+    assert_eq!(replacement["is_valid"], true);
+    let mut history_args = calls[2].arguments.clone();
+    history_args["valid_only"] = json!(false);
+    let history = call_ok_tool(&mut proc, 12, &calls[2].name, history_args).await;
+    let previous = history
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == target["id"])
+        .unwrap();
+    assert_eq!(previous["content"], OLD_PREFERENCE);
+    assert_eq!(previous["is_valid"], false);
+    assert_eq!(previous["superseded_by"], replacement["id"]);
+
+    let decision = call_ok_tool(
+        &mut proc, 13, "memory.create_memory_record",
+        json!({"actor_id":ACTOR,"namespace":PROJECT,"strategy":"semantic","content":"TAR is approved for the Scout release archive."}),
+    ).await;
+    let duplicate_check = calls[4].call(&mut proc, 14).await;
+    let page = duplicate_check.as_array().unwrap();
+    assert_eq!(page.len(), 3);
+    assert!(page.contains(&replacement) && page.contains(&decision) && page.contains(&records[0]));
+    // The equivalent replacement found in this page needs no repeat write.
+    assert_eq!(calls[4].call(&mut proc, 15).await, duplicate_check);
+    let mut next_page = calls[4].arguments.clone();
+    next_page["offset"] = json!(page.len());
+    assert_eq!(
+        call_ok_tool(&mut proc, 16, &calls[4].name, next_page).await,
+        json!([])
+    );
+
+    let handoff = calls[5].call(&mut proc, 17).await;
+    assert!(handoff["id"].is_string());
+    assert_eq!(handoff["actor_id"], ACTOR);
+    assert_eq!(handoff["namespace"], PROJECT);
+    assert_eq!(handoff["content"], calls[5].arguments["content"]);
+    assert_eq!(handoff["is_valid"], true);
+    let before_failure = calls[6].call(&mut proc, 18).await;
+    let endpoints = before_failure.as_array().unwrap();
+    assert_eq!(endpoints.len(), 4);
+    assert!(endpoints.contains(&handoff) && endpoints.contains(&decision));
+    assert!(!endpoints.contains(&records[2]));
+    assert_eq!(calls[7].arguments["from_memory_record_id"], "HANDOFF_ID");
+    assert_eq!(calls[7].arguments["to_memory_record_id"], "DECISION_ID");
+    calls[7].arguments["from_memory_record_id"] = handoff["id"].clone();
+    calls[7].arguments["to_memory_record_id"] = decision["id"].clone();
+    let edge = calls[7].call(&mut proc, 19).await;
+    assert!(edge["id"].is_string());
+    assert_eq!(edge["from_memory_id"], handoff["id"]);
+    assert_eq!(edge["to_memory_id"], decision["id"]);
+    assert_eq!(edge["label"], calls[7].arguments["label"]);
+
+    let mut missing = calls[3].arguments.clone();
+    missing["memory_record_id"] = json!("00000000-0000-4000-8000-000000000000");
+    let failed = call_tool(&mut proc, 20, &calls[3].name, missing).await;
+    assert_eq!(failed["result"]["isError"], true);
+    assert_eq!(extract_tool_text(&failed)["code"], "not_found");
+    assert_eq!(calls[6].call(&mut proc, 21).await, before_failure);
+
+    drop(proc.stdin.take());
+    assert!(timeout(Duration::from_secs(5), proc.child.wait())
+        .await
+        .unwrap()
+        .unwrap()
+        .success());
+}
+
 #[tokio::test]
 async fn test_e2e_scoped_memory_repeat_correction_and_withdrawal() {
     use local_memory_mcp::db;
