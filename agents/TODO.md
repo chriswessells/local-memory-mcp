@@ -32,6 +32,7 @@
 - [x] Issue #11: Guide scoped duplicate checks, correction, and withdrawal. Verify history and actor isolation over stdio.
 - [x] Issue #12: Document session restoration and explicit handoff. Verify scoped continuation and fresh starts across two disposable MCP sessions. Named-run provenance traced all six criteria.
 - [x] Issue #9: Add advisory memory decisions to initialization. Verify the pre-change failure and passing stdio regression, and record two before-and-after Codex scenarios for #14.
+- [x] Issue #14: Ship seven synthetic protocol and live Codex evaluation fixtures. Record comparable before-and-after observations, state effects, and evidence gaps.
 
 ## In Progress
 

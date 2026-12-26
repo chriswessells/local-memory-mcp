@@ -176,3 +176,7 @@ Capture what went wrong, what surprised us, and what we'd do differently.
 ## Issue #9 — Named run reporting
 
 - Named resume returned DAG status `approved` for active and completed runs. The initiation handoff also omitted the enforced cross-run prerequisite. The authoritative wave status and provenance verified completion. [Graph Engineering Agents issue #9](https://github.com/chriswessells/graph-engineering-agents/issues/9)
+
+## Issue #14 — Criterion evidence
+
+- A run can require both deterministic tests and a reviewed live observation report. Named provenance attaches wave-wide evidence to every criterion, so a disposable copy still validated after the live report and its reference were removed. Independently check those criterion-specific artifacts. [Graph Engineering Agents issue #12](https://github.com/chriswessells/graph-engineering-agents/issues/12)
