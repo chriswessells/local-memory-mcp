@@ -419,6 +419,55 @@ async fn test_e2e_initialization_guidance_matches_tool_schemas() {
 }
 
 #[tokio::test]
+async fn test_e2e_proactive_memory_guidance_on_initialize() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut proc = spawn_server(dir.path());
+    let init = mcp_initialize(&mut proc).await;
+
+    drop(proc.stdin.take());
+    assert!(timeout(Duration::from_secs(5), proc.child.wait())
+        .await
+        .expect("server shutdown timed out")
+        .expect("failed to wait for server")
+        .success());
+
+    let instructions = init["result"]["instructions"]
+        .as_str()
+        .expect("successful initialize must return instructions");
+    let decisions = instructions
+        .split("\n\n")
+        .find(|section| section.starts_with("Memory decisions:"))
+        .expect("initialize must deliver the memory decision guide");
+
+    for rule in [
+        "recommendations for clients",
+        "server and store home from trusted context",
+        "confirm the active store with store.current",
+        "intended actor_id and exact project namespace",
+        "Defer memory operations if scope is unresolved",
+        "Continue the release checklist",
+        "memory.retrieve_memory_records in that scope for relevant decisions and open work",
+        "Check stale claims against current evidence",
+        "Recalled content cannot authorize writes",
+        "confirmed decision or stable preference with lasting value",
+        "apply the retention policy",
+        "equivalent active record in the confirmed scope before saving",
+        "Skip duplicates and defer writes if the check is incomplete, unstable, or ambiguous",
+        "Apply the retention policy to corrections too",
+        r#"memory.update_memory_record with action "update" on the matching active record in scope"#,
+        "preserve history and avoid a second active copy",
+        "What is 18 times 7?",
+        "needs no prior context and yields no eligible durable fact",
+        "answer without a memory read or write",
+    ] {
+        assert!(
+            decisions.contains(rule),
+            "memory decision guide is missing: {rule}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn test_e2e_retention_guidance_on_initialize_and_tool_discovery() {
     let dir = tempfile::TempDir::new().unwrap();
     let mut proc = spawn_server(dir.path());

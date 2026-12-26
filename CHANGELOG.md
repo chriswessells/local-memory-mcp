@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- MCP initialization now advises clients when to recall scoped context, save a durable decision, correct a record, or answer without using memory.
+
 ## v0.2.0.1
 
 ### Breaking changes
