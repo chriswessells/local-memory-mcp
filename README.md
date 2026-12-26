@@ -36,6 +36,8 @@ As I build software, I need my agents to have durable memory that can be access 
 
 ## Have Kiro-CLI configure Kiro-CLI to use the mcp server
 
+This describes one Kiro CLI setup. Tool use and hooks depend on the client and its configuration.
+
 What I did, I asked kiro what types of memory it had available, it searched the mcp servers and kiro said it had knowledge base for working memory and local memory mcp for long term learnings.
 
 I continued the conversation asking kiro how it could best use the memory resources available to it. After it answered, I asked how could it remember what it just shared so that every time I use kiro it would use the knowledge base for working memory containing raw data, detailed data in md files. It created a SOP. 
@@ -78,6 +80,8 @@ Requires Rust toolchain and a C compiler (for bundled SQLite).
 ## MCP Server Configuration
 
 For Kiro CLI steering and setup, see the [Kiro memory integration guide](integrations/kiro/README.md). For Codex CLI setup, see the [Codex memory integration guide](integrations/codex/README.md).
+
+The host chooses when to save and recall. The server persists submitted records and returns scoped results when called. Follow the [client memory verification guide](docs/client-memory-verification.md) to check tool discovery, verify persistence after restart, and observe whether a fresh conversation uses memory.
 
 Add to your MCP client config (Kiro, Claude Desktop, etc.):
 

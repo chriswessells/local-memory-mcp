@@ -37,6 +37,7 @@
 - [x] Issue #17: Publish standalone standing memory instructions for MCP clients. Verify the copied policy without the skill and trace all eight criteria in the named run.
 - [x] Issue #19: Document Kiro steering and optional skill setup. Verify exact-scope recall after an authenticated two-process Kiro restart and trace all six criteria.
 - [x] Issue #18: Add the Codex instructions and optional skill guide. Verify scoped continuation and skill-assisted correction with disposable authenticated CLI trials.
+- [x] Issue #15: Document Kiro and Codex setup and provide a disposable save, restart, and recall exercise. Track remote wiki and CI verification in the issue.
 
 ## In Progress
 
