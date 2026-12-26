@@ -117,6 +117,8 @@ See [CHANGELOG.md](CHANGELOG.md) for the full rename table.
 
 ## MCP Tools (29)
 
+See the [default agent memory retention policy](docs/memory-retention-policy.md) for what to retain and exclude before calling a write tool.
+
 ### Short-term memory (events)
 
 | Tool | Description |

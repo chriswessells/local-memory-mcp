@@ -28,6 +28,7 @@
 - [x] Issue #8: Preserve the active store when a switch fails. Verify rollback, checkpointing and aliases through store manager and MCP tests.
 - [x] Issue #7: Return the nearest eligible embeddings when the bounded candidate window underfills. Verify filter and hybrid behavior through database and MCP tests.
 - [x] Issue #13: Align MCP initialization with actor and metadata schemas. Verify the guidance, namespace deregistration, and expiration cleanup over stdio.
+- [x] Issue #10: Define default agent retention and exclusions. Publish the policy, verify MCP guidance, and check 11 synthetic cases.
 
 ## In Progress
 
