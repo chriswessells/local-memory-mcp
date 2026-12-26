@@ -146,7 +146,7 @@ Highest leverage, smallest diff. Override:
     values: `summarization`, `user_preference`, `semantic`, …);
   - an intent → tool decision list (e.g. "search memories →
     `memory.retrieve_memory_records`; enumerate by namespace → `memory.list_memory_records`; record a
-    new conversation turn → `memory.create_event`; save an extracted
+    selected, policy-eligible timeline event → `memory.create_event`; save an extracted
     insight → `memory.create_memory_record`").
 
 ### R2 — Add `#[schemars(description = …)]` to every non-obvious field
@@ -333,7 +333,7 @@ fn server_instructions_contains_required_vocabulary() {
 }
 ```
 
-Draft instructions text (200–300 words):
+Historical instructions draft (200–300 words). The [default agent memory retention policy](../docs/memory-retention-policy.md) now governs event selection and durable writes.
 
 ```
 local-memory-mcp gives you three layers of persistent, queryable memory:

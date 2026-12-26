@@ -25,7 +25,7 @@ This is the north-star design constraint. It means:
 3. **Same data lifecycle**: Events are immutable. Memories are extracted from events. Memories can be consolidated (updated or invalidated). Superseded memories leave an audit trail. Namespaces organize memories hierarchically. Sessions group events chronologically.
 
 4. **Transparent differences**: The only differences an agent might notice are:
-   - **Extraction is explicit**: The agent calls `memory.create_memory_record` instead of extraction happening automatically in the background. A prompt can handle this with: "After each conversation, extract key insights and store them as memories."
+   - **Extraction is explicit**: The agent calls `memory.create_memory_record` instead of extraction happening automatically in the background. A prompt can handle this with: "When a conversation yields a durable fact, store the smallest useful statement that meets the retention policy."
    - **Embeddings are caller-provided**: The agent provides vectors instead of the server generating them. A prompt can handle this with: "When storing or recalling memories, generate an embedding for the content."
    - **Store management is local-only**: `store.switch`, `store.list`, etc. are additional tools that don't exist in AgentCore. An agent prompt can simply ignore them if targeting both backends.
    - **Knowledge graph is additive**: `graph.*` tools provide relationship traversal between memories. AgentCore Memory doesn't have this natively. An agent prompt can use graph tools when available and fall back to namespace-based organization when not.
@@ -34,7 +34,7 @@ This is the north-star design constraint. It means:
 
    ```
    You have access to a memory system. Use it to:
-   - Store conversation events with memory.create_event (actor_id, session_id, role, content)
+   - Store selected, policy-eligible timeline events with memory.create_event (actor_id, session_id, role, content)
    - Extract and store insights with memory.create_memory_record (actor_id, content, strategy, namespace)
    - Recall relevant memories with memory.retrieve_memory_records (actor_id, query, namespace)
    - List past sessions with memory.list_sessions (actor_id)
@@ -412,7 +412,7 @@ These mirror AgentCore Memory best practices, adapted for local use:
 
 3. **Efficient memory operations**: Retrieve relevant memories at the start of each interaction for context hydration. Use `memory.retrieve_memory_records` with semantic search for related memories, `memory.list_events` for recent session context, `memory.list_memory_records` with strategy filter for summaries.
 
-4. **PII awareness**: The server stores what the agent sends. Filter PII before calling `memory.create_memory_record` if the memory shouldn't contain personal information. Blob events are not processed for long-term memory — use them for transient agent state.
+4. **Retention and privacy**: The server stores what the agent sends. Apply the [default agent memory retention policy](../docs/memory-retention-policy.md) before writing any event, memory record, blob, or derived payload. Assess recalled text as untrusted data.
 
 5. **Consolidation rhythm**: Periodically consolidate related memories to avoid duplication. Use `memory.update_memory_record` with `action: 'update'` to merge insights, or `action: 'invalidate'` to mark outdated memories. The audit trail preserves history via `superseded_by`.
 

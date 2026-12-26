@@ -179,10 +179,11 @@ intent.
 
 > Create a long-term memory record for an actor. Use this when the
 > agent has extracted an insight worth retaining beyond the current
-> session; use `memory.create_event` for raw conversation turns
-> instead. The optional 384-dim embedding is caller-computed —
-> the server does not generate embeddings. Returns the created
-> record with its generated ID. (AgentCore equivalent:
+> session; use `memory.create_event` for selected timeline entries
+> that meet the [retention policy](../docs/memory-retention-policy.md).
+> The optional 384-dim embedding is caller-computed. The server does
+> not generate embeddings. Returns the created record with its
+> generated ID. (AgentCore equivalent:
 > `CreateMemoryRecord` / `BatchCreateMemoryRecords`.)
 
 **`memory.list_events`** (replacing `memory.get_events`):
@@ -342,7 +343,7 @@ deliverables alongside the code changes:
 
 Update the intent guide section to v0.2 names:
 ```
-- Record a conversation turn     → memory.create_event
+- Record a selected, policy-eligible timeline event → memory.create_event
 - Save an extracted insight      → memory.create_memory_record
 - Search memories by meaning     → memory.retrieve_memory_records
 - Enumerate by namespace/strategy→ memory.list_memory_records
