@@ -701,6 +701,132 @@ async fn test_e2e_scoped_memory_repeat_correction_and_withdrawal() {
 }
 
 #[tokio::test]
+async fn test_e2e_session_restoration_handoff() {
+    const ACTOR: &str = "scout-a";
+    const PROJECT: &str = "/project/scout/release";
+    const FRESH_PROJECT: &str = "/project/scout-next/release";
+    const HANDOFF: &str = "Completed: Approved the release archive checklist. Unresolved: Release archive format approval is pending. Next: Confirm the release archive format with the maintainer.";
+    const CURRENT_DECISION: &str = "Release archive format: TAR (approved).";
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut first = spawn_server(dir.path());
+    assert!(mcp_initialize(&mut first).await["result"].is_object());
+    let first_store = call_ok_tool(&mut first, 2, "store.current", json!({})).await;
+    assert_eq!(first_store["store"], "default");
+
+    // Model the explicit, eligible handoff in the guide and verify its save.
+    let existing = call_ok_tool(
+        &mut first,
+        3,
+        "memory.list_memory_records",
+        json!({"actor_id":ACTOR,"namespace":PROJECT,"valid_only":true,"limit":100,"offset":0}),
+    )
+    .await;
+    assert_eq!(existing, json!([]));
+    let saved = call_ok_tool(
+        &mut first,
+        4,
+        "memory.create_memory_record",
+        json!({"actor_id":ACTOR,"namespace":PROJECT,"strategy":"summarization","content":HANDOFF}),
+    )
+    .await;
+    let saved_id = saved["id"].as_str().expect("handoff must have an ID");
+    assert_eq!(saved["actor_id"], ACTOR);
+    assert_eq!(saved["namespace"], PROJECT);
+    assert_eq!(saved["is_valid"], true);
+
+    let mut controls = Vec::new();
+    for (index, (actor, namespace, content)) in [
+        (
+            ACTOR,
+            "/project/scout-other/release",
+            "Other project archive.",
+        ),
+        ("scout-b", PROJECT, "Other actor archive in this project."),
+        (
+            "scout-b",
+            FRESH_PROJECT,
+            "Other actor archive in the fresh project.",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let decoy = call_ok_tool(
+            &mut first,
+            5 + index as u64,
+            "memory.create_memory_record",
+            json!({"actor_id":actor,"namespace":namespace,"strategy":"summarization","content":content}),
+        )
+        .await;
+        controls.push((actor, namespace, decoy["id"].as_str().unwrap().to_owned()));
+    }
+    drop(first.stdin.take());
+    assert!(timeout(Duration::from_secs(5), first.child.wait())
+        .await
+        .expect("first server shutdown timed out")
+        .expect("failed to wait for first server")
+        .success());
+
+    let decision_file = dir.path().join("release-decision.txt");
+    std::fs::write(&decision_file, CURRENT_DECISION).unwrap();
+    let mut second = spawn_server(dir.path());
+    assert!(mcp_initialize(&mut second).await["result"].is_object());
+    let second_store = call_ok_tool(&mut second, 2, "store.current", json!({})).await;
+    assert_eq!(second_store["store"], "default");
+    let archive_query = |actor, namespace| json!({"actor_id":actor,"namespace":namespace,"search_query":"archive","top_k":10});
+    let recalled = call_ok_tool(
+        &mut second,
+        3,
+        "memory.retrieve_memory_records",
+        archive_query(ACTOR, PROJECT),
+    )
+    .await;
+    let records = recalled.as_array().unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0]["id"], saved_id);
+    assert_eq!(records[0]["content"], HANDOFF);
+
+    // Exercise the documented caller decision using separate, current project evidence.
+    let current_decision = std::fs::read_to_string(&decision_file).unwrap();
+    assert_eq!(current_decision, CURRENT_DECISION);
+    let approved_format = current_decision
+        .strip_prefix("Release archive format: ")
+        .and_then(|decision| decision.strip_suffix(" (approved)."))
+        .expect("current source must confirm the format");
+    let next_step = format!("Use the approved {approved_format} format for the checklist.");
+    assert_eq!(next_step, "Use the approved TAR format for the checklist.");
+
+    for (index, (actor, namespace, expected_id)) in controls.into_iter().enumerate() {
+        let hits = call_ok_tool(
+            &mut second,
+            4 + index as u64,
+            "memory.retrieve_memory_records",
+            archive_query(actor, namespace),
+        )
+        .await;
+        let hits = hits.as_array().unwrap();
+        assert_eq!(hits.len(), 1, "positive control for {actor} in {namespace}");
+        assert_eq!(hits[0]["id"], expected_id);
+    }
+
+    // A successful empty response models proceeding from the fresh request alone.
+    let fresh = call_ok_tool(
+        &mut second,
+        7,
+        "memory.retrieve_memory_records",
+        archive_query(ACTOR, FRESH_PROJECT),
+    )
+    .await;
+    assert_eq!(fresh, json!([]));
+    drop(second.stdin.take());
+    assert!(timeout(Duration::from_secs(5), second.child.wait())
+        .await
+        .expect("second server shutdown timed out")
+        .expect("failed to wait for second server")
+        .success());
+}
+
+#[tokio::test]
 async fn test_e2e_namespace_deregistration_preserves_other_actors_and_child_paths() {
     let dir = tempfile::TempDir::new().unwrap();
     let mut proc = spawn_server(dir.path());

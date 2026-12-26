@@ -168,3 +168,7 @@ Capture what went wrong, what surprised us, and what we'd do differently.
 - **Scope plans and evidence by ticket and run.** The DAG generator selects every approved design, including completed tickets, and each generated plan starts at wave 1. Historical wave reviews can therefore collide with a new run. The issue #13 run used an isolated state directory with links to the active spec, design, source, tests, and review. A first-class run manifest and a design selector would make this reproducible.
 - **Bind approval and test evidence to the reviewed change.** A scratch fixture with a `NEEDS_CHANGES` verdict and the word `APPROVED` in its review history was counted as approved by the provenance builder. Parse structured role verdicts, require the roles declared by the plan, and tie each criterion to named tests and the source revision.
 - **Align role instructions and scaffolds.** Reviewers return findings while the orchestrator persists them. Shared templates should specify that ownership, resolve links to one review protocol, validate the role-specific verdicts, and generate the required frontmatter.
+
+## Issue #12 — Documentation evidence
+
+- The legacy provenance builder excluded the handoff guide and README. The named run declared both documentation deliverables, repeated verification and review, and completed with all six criteria traced. [Graph Engineering Agents issue #6](https://github.com/chriswessells/graph-engineering-agents/issues/6)

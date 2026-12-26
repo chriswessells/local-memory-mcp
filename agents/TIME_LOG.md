@@ -70,3 +70,5 @@
 | 2026-12-26 | Issue #13 | ~7 min | Graph Orchestrator specification, design, execution plan, implementation, independent reviews, stdio tests, and local provenance. |
 | 2026-12-26 | Issue #10 | ~7 min | Graph Orchestrator spec, design, policy implementation, synthetic and stdio checks, and independent review. |
 | 2026-12-26 | Issue #11 | ~8 min | Graph Orchestrator specification, scoped design, guidance, synthetic cases, stdio tests, review, and provenance. |
+| 2026-12-26 | Issue #12 | ~8 min | Verified board order, ran specification and design reviews, implemented handoff guide and stdio fixture, verified 175 tests and independent approval, and recorded the provenance blocker. |
+| 2026-12-26 | Issue #12 | ~3 min | Reopened verification in a named run, repeated the acceptance checks and independent review, and validated complete evidence for all six criteria. |
