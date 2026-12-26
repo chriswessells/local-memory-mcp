@@ -119,6 +119,8 @@ See [CHANGELOG.md](CHANGELOG.md) for the full rename table.
 
 See the [default agent memory retention policy](docs/memory-retention-policy.md) for what to retain and exclude before calling a write tool. Follow the [memory deduplication guide](docs/memory-deduplication.md) to check for repeats, correct facts, and withdraw records.
 
+Use the [session restoration and handoff guide](docs/session-restoration-handoff.md) to resume project work or prepare an explicit handoff for a later session.
+
 ### Short-term memory (events)
 
 | Tool | Description |

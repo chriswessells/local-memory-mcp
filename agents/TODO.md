@@ -30,6 +30,7 @@
 - [x] Issue #13: Align MCP initialization with actor and metadata schemas. Verify the guidance, namespace deregistration, and expiration cleanup over stdio.
 - [x] Issue #10: Define default agent retention and exclusions. Publish the policy, verify MCP guidance, and check 11 synthetic cases.
 - [x] Issue #11: Guide scoped duplicate checks, correction, and withdrawal. Verify history and actor isolation over stdio.
+- [x] Issue #12: Document session restoration and explicit handoff. Verify scoped continuation and fresh starts across two disposable MCP sessions. Named-run provenance traced all six criteria.
 
 ## In Progress
 
