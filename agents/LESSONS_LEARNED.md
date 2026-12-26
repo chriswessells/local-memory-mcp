@@ -184,3 +184,8 @@ Capture what went wrong, what surprised us, and what we'd do differently.
 ## Issue #16 — Current evidence for historical prerequisites
 
 - Content-bound quality, review, and criterion evidence worked on the new run. A changed skill file invalidated the shared evidence in a disposable copy. A missing criterion binding invalidated only AC-6. The prerequisite handoff showed the historical `issue-14:1` pin but omitted that newer validation could not verify its older reports. [Graph Engineering Agents issue #14](https://github.com/chriswessells/graph-engineering-agents/issues/14)
+
+## Issue #18 — Phase approvals and review evidence
+
+- Compare spec and design content with the reviewers' recorded digests before promoting approval status. The named DAG validator accepted an unreviewed change to an already approved design in a disposable run. [Graph Engineering Agents issue #21](https://github.com/chriswessells/graph-engineering-agents/issues/21)
+- Stage named reports at checkout-relative paths outside `.state/`. Keep prose acceptance evidence with its own reviewed file hashes while recording the required PE or architect approval through the provenance tool. [Graph Engineering Agents issue #22](https://github.com/chriswessells/graph-engineering-agents/issues/22)
