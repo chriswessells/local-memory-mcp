@@ -73,3 +73,4 @@
 | 2026-12-26 | Issue #12 | ~8 min | Verified board order, ran specification and design reviews, implemented handoff guide and stdio fixture, verified 175 tests and independent approval, and recorded the provenance blocker. |
 | 2026-12-26 | Issue #12 | ~3 min | Reopened verification in a named run, repeated the acceptance checks and independent review, and validated complete evidence for all six criteria. |
 | 2026-12-26 | Issue #9 | ~6 min | Specification, design, named execution, stdio regression, live before-and-after sample, independent review, and provenance validation. |
+| 2026-12-26 | Issue #14 | ~30 min | Specification, design reviews, synthetic evaluator, recorder diagnostics, paired protocol and Codex runs, verification, and named provenance. |
