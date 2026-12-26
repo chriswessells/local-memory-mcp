@@ -2,7 +2,7 @@
 id: issue-18-codex-memory-trials-review-1
 title: Principal engineer review of the live Codex observations
 status: approved
-created_at: 2026-12-26T21:30:00Z
+created_at: 2026-12-26T20:40:04Z
 run_id: issue-18
 wave: 1
 dag_digest: 919e593dcba1c58f3cdedf5a94669ee835e0ea5a344c4402f805759228054c70
