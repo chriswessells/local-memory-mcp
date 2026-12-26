@@ -76,3 +76,4 @@
 | 2026-12-26 | Issue #14 | ~30 min | Specification, design reviews, synthetic evaluator, recorder diagnostics, paired protocol and Codex runs, verification, and named provenance. |
 | 2026-12-26 | Issue #16 | ~11 min | Portable skill and examples, independent design and implementation review, stdio checks, and content-bound evidence verification. |
 | 2026-12-26 | Issue #17 | ~6 min before CI | Standing client policy, independent reviews, synthetic walkthroughs, Rust verification, named provenance, and two upstream workflow reports. |
+| 2026-12-26 | Issue #19 | ~12 min before CI | Kiro integration spec, design and documentation, focused setup checks, disposable MCP control, workflow feedback, and a draft pending Kiro sign-in. |
