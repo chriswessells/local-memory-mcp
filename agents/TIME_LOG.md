@@ -80,3 +80,4 @@
 | 2026-12-26 | Issue #19 restart verification | ~4 min before CI | Observed both Kiro V2 processes on CLI 3.14.0, matched scoped retrieval and clean shutdown traces, and registered independent AC-5 approval. |
 | 2026-12-26 | Issue #18 | ~19 min before CI | Specification and design reviews, Codex adapter, protected disposable trials, independent implementation and evidence review, and two workflow reports. |
 | 2026-12-26 | Issue #15 | ~5 min before CI | Specification and design review, Kiro and Codex verification guide, README updates, and wiki entry drafts. |
+| 2026-12-26 | Issue #20 | ~5 min drafting | Claude Code integration spec, design, instructions and skill setup. Authenticated restart and scoped recall verification pending. |

@@ -79,7 +79,7 @@ Requires Rust toolchain and a C compiler (for bundled SQLite).
 
 ## MCP Server Configuration
 
-For Kiro CLI steering and setup, see the [Kiro memory integration guide](integrations/kiro/README.md). For Codex CLI setup, see the [Codex memory integration guide](integrations/codex/README.md).
+For Kiro CLI steering and setup, see the [Kiro memory integration guide](integrations/kiro/README.md). For Codex CLI setup, see the [Codex memory integration guide](integrations/codex/README.md). For Claude Code, see the [Claude Code memory integration guide](integrations/claude-code/README.md).
 
 The host chooses when to save and recall. The server persists submitted records and returns scoped results when called. Follow the [client memory verification guide](docs/client-memory-verification.md) to check tool discovery, verify persistence after restart, and observe whether a fresh conversation uses memory.
 

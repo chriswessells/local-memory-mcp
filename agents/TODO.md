@@ -41,6 +41,8 @@
 
 ## In Progress
 
+- [ ] Issue #20: Ship Claude Code standing instructions and optional skill setup. Verify scoped recall across two authenticated disposable client launches.
+
 - [ ] Issue #6: Coordinate store opens and deletion across servers. Includes an MCP regression test with uncheckpointed WAL data and filename aliases.
 
 - [x] Component 12: Integration & E2E tests — design (2 review rounds, 2 Critical + 11 High resolved), artifact review complete
