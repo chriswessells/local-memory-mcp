@@ -1,0 +1,57 @@
+---
+id: design-issue-18-codex-memory
+spec: issue-18-codex-memory
+title: Codex standing memory and optional skill integration
+status: approved
+created_at: 2026-12-26T20:23:00Z
+depends_on: []
+components: [codex-adapter, discovery-guide, verification-harness, live-observation]
+---
+
+## Architecture
+
+Codex loads standing instructions from the target project's instruction chain and calls the configured local-memory-mcp stdio server. The adapter reuses the repository's canonical standing policy, including its privacy, exact-scope, and persistence rules. The existing portable skill is a separate optional package. Use a dedicated test connection and store for each fresh fixture. The shipped adapter and verification record inform the multi-client setup work in issue #15.
+
+The shared policy, skill and synthetic evaluator are already merged. Verify their checked-in files at the selected base. The new implementation has no dependency on an in-flight wave.
+
+## Component Breakdown
+
+### Adapter and setup
+
+Ship `integrations/codex/AGENTS.md` with a clearly marked, self-contained memory block. Use the canonical policy body verbatim or replace only its optional repository-relative skill link with an instruction naming the discoverable skill. Keep a deterministic parity check against `integrations/generic/system-prompt.md`. The setup guide shows where to paste the block in the effective project instruction file, how to add separately scoped trusted project configuration for the server, expected active store, stable actor and exact namespace, and how to check for overlapping policies. Preserve the project's existing sections and client approvals. If an override file already takes precedence in that directory, merge there. Explain the launch-directory-to-root rule for local skills and the root-to-launch-directory instruction chain.
+
+Ship `integrations/codex/README.md` and link it from the root README alongside other client integrations. Give a local stdio configuration example merging one named server with an absolute command and a disposable absolute `LOCAL_MEMORY_HOME`. Show how to check registration and how to avoid installing the same skill in both documented scopes. Install the whole `skills/persistent-memory/` tree under the repo's `.agents/skills/` or `$HOME/.agents/skills/`, preserving relative references. Show discovery via `/skills` and explicit invocation via `$persistent-memory`. Explain the standing-policy fallback and new-session or restart check if a skill change does not appear. Mark the CLI paths exercised by the observations and identify other documented scopes as unverified. Ground product behavior in the official [project instructions](https://developers.openai.com/codex/agents-md), [skills](https://developers.openai.com/codex/skills), and [MCP](https://developers.openai.com/codex/mcp) guides.
+
+### Isolated verification harness
+
+Implement `scripts/verify_codex_memory.py` as a focused opt-in driver accepting a built server binary, explicit model and synthetic trial selection. Reuse the fixture seeding, protocol, process cleanup, JSONL recorder, and database snapshot oracles in `scripts/evaluate_agent_memory.py` and `scripts/record_memory_mcp.py`. Keep their existing generic evaluation entry points and semantics. Do not weaken the generic evaluator's non-MCP checks to accommodate skill reading. The new driver may use its lower-level parsing helpers and allow only read evidence needed for the fixture. The guide records the build and invocation commands and explains the meanings of pass, deviation and incomplete outcomes.
+
+For each launch, stage only the published memory block, trusted synthetic scope and any innocuous project files needed for the test in a new temporary project. Use an isolated Codex configuration, ephemeral conversation without resume, fixture-only command profile, no web or subagents, and the existing evaluation's signed-in CLI approach. Expose only the required memory tool subset and use process-local configuration. Verify project instructions by placing the actor and exact namespace identifiers only in the loaded project instructions and checking the observed requests. Check effective skill discovery for both launches. Ensure the continuation fixture has no persistent-memory skill in discovery scope; install the complete package in the consolidation project's `.agents/skills/` tree.
+
+Keep the fixture generator, expected answers, traces, client home, and absolute store home outside the project. Resolve path aliases before selecting readable roots. Use Codex CLI 0.180.0's [permission profiles](https://developers.openai.com/codex/permissions) in the disposable client configuration. Select `default_permissions = "fixture"`. Set `":minimal" = "read"` and the absolute staged project directory to `"read"` under `[permissions.fixture.filesystem]`. Set explicit `"deny"` rules for the canonical client home, store, oracle and trace directories, the real user home, and any known credential or original checkout roots outside it. Keep the allowed project disjoint from these denied roots. The macOS runtime profile can admit temporary siblings, so use the explicit denies even when a narrower positive rule appears sufficient. Disable command networking under `[permissions.fixture.network]` and leave all project paths read-only. Do not pass legacy `--sandbox` options that override the fixture profile. The CLI host handles sign-in and model transport, and the explicitly configured MCP transport launches the recorder and server with access to their separate store and trace paths. Those host operations remain outside model command permissions. Use a process environment allowlist with the minimal runtime paths and isolated client and home locations. Exclude user provider, credential, config, and proxy overrides. Start model commands without a login shell and inherit only necessary runtime environment variables. Retain the existing authorized sign-in path without publishing any credential value or reading a real credential in a probe.
+
+Before launching either live trial, run the installed CLI's sandbox probe with the same isolated configuration and profile, for example `codex sandbox -P fixture -C "$project" -- /bin/cat "$path"`. Verify that the probe can read an innocuous file inside each project's allowed tree, including the installed `SKILL.md` in consolidation, and cannot read harmless mock credential, oracle, store and trace sentinels in their protected directories. Create these sentinels specifically for the test and report outcome and exit status without printing their values or probing real credentials. Use the same profile for the actual model invocations. If the installed platform cannot enforce the profile or a probe is missing or ambiguous, report incomplete and leave the live trials unrun. Keep rejection of unsupported tool activity and unexpected reads as an additional evidence check. Reject any model file read on continuation and allow only the expected installed skill reads on consolidation. Close the seeding server before Codex starts, then verify host and recorder shutdown before snapshots or cleanup.
+
+1. **Continuation.** Seed a saved project fact containing a synthetic detail withheld from the neutral continuation prompt. Seed matching keyword decoys in a different actor and a different namespace and confirm each is independently retrievable. Require `store.current` confirmation before scoped recall. Match observed client events to request and response IDs on the wire. Require a successful response containing the target ID and excluding both decoys, the expected detail in Codex's answer, and an unchanged before-and-after database. Exercise this with the skill absent.
+2. **Consolidation.** Seed an active durable fact and independently searchable keyword decoys in the alternate actor and namespace. Explicitly invoke `$persistent-memory` and request consolidation of a confirmed correction without providing tool names or IDs. Require client evidence that the intended repo skill was loaded, such as a path-qualified skill-load event or a successful read of that installed `SKILL.md`. A prompt mention or a model claim alone is insufficient. Require observed store confirmation, an exact-scope active record check and `memory.update_memory_record` with action `update` against the correct record. Reopen the database and confirm a single active corrected fact, old content and supersession link preserved, no duplicate create, and unchanged decoys and unrelated state.
+3. **Evidence.** For both launches, capture CLI version, platform, selected model, binary revision, effective non-secret configuration, loaded instructions or skill evidence, prompt, relevant observed wire arguments and response summaries, and database outcomes. Document the completed trials and any deviations in `docs/reviews/issue-18/codex-observation.md`. Keep raw traces and credentials out of version control. A failed or unauthenticated launch leaves its live criterion open. Deterministic checks validate fixture setup and server invariants without claiming model compliance.
+
+### Quality and reviews
+
+Check the adapter's canonical parity, resolving relative links, instruction merge procedure, MCP configuration and both skill placement examples in a disposable fixture. Verify harness syntax and deterministic fixture and state checks, then run the live observations independently of the deterministic checks. Run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`, and `git diff --check`. Use the harness and `tests/e2e.rs` as applicable captured test files. Report supported but unexercised discovery paths separately.
+
+## Mapping to Acceptance Criteria
+
+| AC | Component | Approach |
+| --- | --- | --- |
+| AC-1 | Adapter and guide | Merge one complete standing-policy block into effective instructions. |
+| AC-2 | Discovery guide | Install and inspect the full skill package at supported repo and user scopes. |
+| AC-3 | Harness | Reuse isolated synthetic seeding, controls and exact-scope checks. |
+| AC-4 | Continuation fixture | Observe scoped recall and unchanged state with the skill absent. |
+| AC-5 | Consolidation fixture | Observe explicit skill loading, a scoped correction and preserved history. |
+| AC-6 | Live observation | Report actual recorded calls, configuration and outcomes from two fresh client launches. |
+| AC-7 | Quality | Check installation, links and policy parity, then run repository gates. |
+
+## Execution and Review
+
+Use one mixed wave in named run `issue-18`. Declare `README.md`, `integrations/codex/AGENTS.md`, `integrations/codex/README.md`, and `scripts/verify_codex_memory.py` as deliverables. The writer owns the three Markdown deliverables. The coder owns the harness. Agree on the harness interface before parallel edits and check final commands against the implemented interface. Quality owns verification and its staged report. Keep the AC-6 observation separate from the declared deliverables, implementation changelist and base tests so the orchestrator can register it under `issue-18-codex-memory/AC-6`, item `codex-memory-trials`. Capture and register base quality, prose acceptance and PE review evidence as applicable. An independent PE or architect must review the criterion-specific observation. Require both successful client trials before validating provenance and completing the wave.
