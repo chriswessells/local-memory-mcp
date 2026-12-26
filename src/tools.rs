@@ -34,15 +34,17 @@ Use memory.get_memory_record to fetch one by ID.
 KNOWLEDGE GRAPH — typed edges between memories. Use graph.create_edge to link two memories. \
 Use graph.traverse to walk the graph from a starting memory.
 
-actor_id: Every tool requires actor_id except the store.* tools, which operate globally. \
-In single-user deployments, pass a constant like \"default\". In multi-user deployments, use a \
-stable per-user identifier (e.g., UUID or opaque per-user token). NEVER share actor_id across \
-users — it scopes all data access. The store.* tools (store.switch, store.current, store.list, \
-store.delete) do not require actor_id.
+actor_id: All tools require actor_id except store.* tools and memory.create_namespace, \
+memory.list_namespaces, and memory.delete_expired_events. Use a constant like \"default\" in \
+single-user deployments. Use a stable per-user identifier (e.g., UUID or opaque per-user token) \
+in multi-user deployments. NEVER share actor_id across users. It scopes actor-specific data \
+access. memory.delete_expired_events deletes expired events across all actors in the active store.
 
 namespace: A slash-separated path grouping related memories, e.g. \"/user/alice/preferences\" \
-or \"/project/myapp/decisions\". All memories in a namespace are deleted together with \
-memory.delete_namespace.
+or \"/project/myapp/decisions\". memory.create_namespace and memory.list_namespaces operate on \
+the active store's shared namespace registry. Listing returns only explicitly registered paths. \
+memory.delete_namespace deletes only the supplied actor's memories in the exact named, registered \
+namespace and removes the shared registry entry. Other actors' memories at that path remain.
 
 strategy: A free-form label describing how a memory was produced. Suggested values: \
 \"summarization\", \"user_preference\", \"semantic\", \"verbatim\", \"extraction\".
@@ -51,8 +53,9 @@ embedding: The server does NOT compute embeddings. Pass a caller-computed float 
 (384 dims, matching all-MiniLM-L6-v2 or compatible model) to enable vector search; \
 omit it to use FTS-only keyword search.
 
-metadata: A JSON object, e.g. {\"source\":\"user\",\"confidence\":0.9}. \
-Stored as-is; filter on it via memory.list_memory_records.
+metadata: A JSON object stored as-is with a memory record, e.g. {\"source\":\"user\",\"confidence\":0.9}. \
+memory.list_memory_records does not support a metadata filter. It supports namespace, \
+namespace_prefix, strategy, and valid_only filters, with limit and offset for pagination.
 
 Intent guide:
 - Record a conversation turn           → memory.create_event
@@ -1061,7 +1064,8 @@ impl MemoryServer {
                        namespace already exists, returns the existing entry unchanged. Namespace \
                        names are UTF-8 strings up to 512 bytes, e.g. '/user/alice/preferences'. \
                        Must not contain control characters. Use memory.delete_namespace to \
-                       bulk-delete all memories in a namespace. (Local-only extension.)",
+                       delete one actor's memories in the named namespace and remove the shared \
+                       registry entry. (Local-only extension.)",
         annotations(title = "Create namespace", idempotent_hint = true)
     )]
     pub async fn create_namespace(
