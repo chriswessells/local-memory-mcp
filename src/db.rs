@@ -1178,76 +1178,108 @@ impl Db for Connection {
                 "embedding contains NaN or infinity".into(),
             ));
         }
+        if params.limit == 0 {
+            return Ok(Vec::new());
+        }
 
         let query_bytes: Vec<u8> = params
             .embedding
             .iter()
             .flat_map(|f| f.to_le_bytes())
             .collect();
-        let k_overfetch = (params.limit * VECTOR_OVERFETCH_FACTOR).min(MAX_K_OVERFETCH);
+        let prefix_pattern = params
+            .namespace_prefix
+            .map(|prefix| format!("{}%", escape_like(prefix)));
+        let k_overfetch = params
+            .limit
+            .saturating_mul(VECTOR_OVERFETCH_FACTOR)
+            .min(MAX_K_OVERFETCH);
 
-        let mut sql = String::from(
-            "WITH knn AS (
-                 SELECT memory_id, distance
-                 FROM memory_vec
-                 WHERE embedding MATCH ?1 AND k = ?2
-             )
-             SELECT m.id, m.actor_id, m.namespace, m.strategy, m.content, m.metadata,
-                    m.source_session_id, m.is_valid, m.superseded_by, m.created_at, m.updated_at,
-                    knn.distance
-             FROM knn
-             JOIN memories m ON knn.memory_id = m.id
-             WHERE m.actor_id = ?3
-               AND m.is_valid = 1",
-        );
-        let mut bind: Vec<Box<dyn rusqlite::types::ToSql>> = vec![
-            Box::new(query_bytes),
-            Box::new(k_overfetch),
-            Box::new(params.actor_id.to_string()),
-        ];
+        let mut filters = String::from("m.actor_id = ?2 AND m.is_valid = 1");
+        let mut bind: Vec<&dyn rusqlite::types::ToSql> = vec![&query_bytes, &params.actor_id];
 
-        if let Some(ns) = params.namespace {
-            bind.push(Box::new(ns.to_string()));
-            sql.push_str(&format!(" AND m.namespace = ?{}", bind.len()));
+        if let Some(namespace) = &params.namespace {
+            bind.push(namespace);
+            filters.push_str(&format!(" AND m.namespace = ?{}", bind.len()));
         }
-        if let Some(prefix) = params.namespace_prefix {
-            bind.push(Box::new(format!("{}%", escape_like(prefix))));
-            sql.push_str(&format!(
+        if let Some(prefix) = &prefix_pattern {
+            bind.push(prefix);
+            filters.push_str(&format!(
                 " AND m.namespace LIKE ?{} ESCAPE '\\'",
                 bind.len()
             ));
         }
-        if let Some(s) = params.strategy {
-            bind.push(Box::new(s.to_string()));
-            sql.push_str(&format!(" AND m.strategy = ?{}", bind.len()));
+        if let Some(strategy) = &params.strategy {
+            bind.push(strategy);
+            filters.push_str(&format!(" AND m.strategy = ?{}", bind.len()));
         }
 
-        bind.push(Box::new(params.limit));
-        sql.push_str(&format!(" ORDER BY knn.distance ASC LIMIT ?{}", bind.len()));
+        bind.push(&params.limit);
+        let limit_param = bind.len();
 
-        let mut stmt = self.prepare(&sql).map_err(|e| {
-            tracing::error!("search_vector prepare failed: {e}");
-            MemoryError::QueryFailed("failed to prepare vector search query".into())
-        })?;
-
-        let refs: Vec<&dyn rusqlite::types::ToSql> = bind.iter().map(|b| b.as_ref()).collect();
-        let rows = stmt
-            .query_map(refs.as_slice(), |row| {
-                Ok((row_to_memory(row)?, row.get::<_, f64>(11)?))
-            })
-            .map_err(|e| {
-                tracing::error!("search_vector query failed: {e}");
-                MemoryError::QueryFailed("failed to execute vector search".into())
+        let query = |ranked_sql: &str, bindings: &[&dyn rusqlite::types::ToSql]| {
+            let sql = format!(
+                "WITH ranked AS ({ranked_sql})
+                 SELECT m.id, m.actor_id, m.namespace, m.strategy, m.content, m.metadata,
+                        m.source_session_id, m.is_valid, m.superseded_by, m.created_at, m.updated_at,
+                        ranked.distance
+                 FROM ranked
+                 JOIN memories m ON m.id = ranked.id
+                 ORDER BY ranked.distance ASC"
+            );
+            let mut stmt = self.prepare(&sql).map_err(|e| {
+                tracing::error!("search_vector prepare failed: {e}");
+                MemoryError::QueryFailed("failed to prepare vector search query".into())
             })?;
+            let rows = stmt
+                .query_map(bindings, |row| {
+                    Ok((row_to_memory(row)?, row.get::<_, f64>(11)?))
+                })
+                .map_err(|e| {
+                    tracing::error!("search_vector query failed: {e}");
+                    MemoryError::QueryFailed("failed to execute vector search".into())
+                })?;
 
-        let mut results = Vec::new();
-        for row in rows {
-            results.push(row.map_err(|e| {
-                tracing::error!("search_vector row read failed: {e}");
-                MemoryError::QueryFailed("failed to read vector search result".into())
-            })?);
+            let mut results = Vec::new();
+            for row in rows {
+                results.push(row.map_err(|e| {
+                    tracing::error!("search_vector row read failed: {e}");
+                    MemoryError::QueryFailed("failed to read vector search result".into())
+                })?);
+            }
+            Ok(results)
+        };
+
+        if params.limit <= k_overfetch {
+            bind.push(&k_overfetch);
+            let ranked_sql = format!(
+                "SELECT m.id, knn.distance
+                 FROM (
+                     SELECT memory_id, distance FROM memory_vec
+                     WHERE embedding MATCH ?1 AND k = ?{knn_param}
+                 ) AS knn
+                 JOIN memories m ON m.id = knn.memory_id
+                 WHERE {filters}
+                 ORDER BY knn.distance ASC LIMIT ?{limit_param}",
+                knn_param = bind.len(),
+            );
+            let results = query(&ranked_sql, &bind)?;
+            // A full page from the global top-k cannot miss a closer eligible record.
+            if results.len() == params.limit as usize {
+                return Ok(results);
+            }
+            bind.pop();
         }
-        Ok(results)
+
+        // CROSS JOIN keeps the filtered memories on the outside of the vector ID lookups.
+        let ranked_sql = format!(
+            "SELECT m.id, vec_distance_l2(v.embedding, ?1) AS distance
+             FROM memories m
+             CROSS JOIN memory_vec v ON v.memory_id = m.id
+             WHERE {filters}
+             ORDER BY distance ASC LIMIT ?{limit_param}"
+        );
+        query(&ranked_sql, &bind)
     }
     // -- Graph (Component 5) --
 
@@ -3127,6 +3159,269 @@ mod tests {
             .unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].0.actor_id, "a1");
+    }
+
+    fn insert_test_vector(
+        conn: &Connection,
+        params: InsertMemoryParams<'_>,
+        coordinates: [f32; 2],
+    ) -> Memory {
+        let mut embedding = [0.0; EMBEDDING_DIM as usize];
+        embedding[..2].copy_from_slice(&coordinates);
+        conn.insert_memory(&InsertMemoryParams {
+            embedding: Some(&embedding),
+            ..params
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn test_search_vector_and_hybrid_recall_beyond_candidate_cap() {
+        let (_dir, conn) = open_temp();
+        for _ in 0..1_001 {
+            insert_test_vector(
+                &conn,
+                mem_params("other", "quartz outside actor scope", "semantic"),
+                [1.0, 0.0],
+            );
+        }
+        let farther =
+            insert_test_vector(&conn, mem_params("a1", "farther", "semantic"), [0.0, 7.0]);
+        let nearer = insert_test_vector(&conn, mem_params("a1", "nearer", "semantic"), [3.0, 4.0]);
+        let lexical = conn
+            .insert_memory(&mem_params("a1", "quartz reference", "semantic"))
+            .unwrap();
+        let query = [0.0; EMBEDDING_DIM as usize];
+
+        let ranked = conn
+            .search_vector(&SearchVectorParams {
+                actor_id: "a1",
+                embedding: &query,
+                namespace: None,
+                namespace_prefix: None,
+                strategy: None,
+                limit: 2,
+            })
+            .unwrap();
+        let ranked_ids_and_distances: Vec<_> = ranked
+            .iter()
+            .map(|(memory, distance)| (memory.id.as_str(), *distance))
+            .collect();
+        assert_eq!(
+            ranked_ids_and_distances,
+            [(nearer.id.as_str(), 5.0), (farther.id.as_str(), 7.0)]
+        );
+
+        let hybrid_params = crate::search::RecallParams {
+            actor_id: "a1",
+            query: Some("quartz"),
+            embedding: Some(&query),
+            namespace: None,
+            namespace_prefix: None,
+            strategy: None,
+            limit: 2,
+        };
+        let hybrid = crate::search::recall(&conn, &hybrid_params).unwrap();
+        assert_eq!(hybrid.len(), 2);
+        for id in [&lexical.id, &nearer.id] {
+            let hit = hybrid.iter().find(|hit| &hit.memory.id == id).unwrap();
+            assert!((hit.score - 1.0 / 61.0).abs() < 1e-10);
+        }
+
+        let vector_fallback = crate::search::recall(
+            &conn,
+            &crate::search::RecallParams {
+                query: Some("nomatch"),
+                ..hybrid_params
+            },
+        )
+        .unwrap();
+        assert_eq!(vector_fallback.len(), 2);
+        assert_eq!(vector_fallback[0].memory.id, nearer.id);
+        assert_eq!(vector_fallback[1].memory.id, farther.id);
+        assert!((vector_fallback[0].score - 1.0 / 6.0).abs() < 1e-10);
+        assert!((vector_fallback[1].score - 1.0 / 8.0).abs() < 1e-10);
+    }
+
+    #[test]
+    fn test_search_vector_applies_exact_namespace_before_limiting() {
+        let (_dir, conn) = open_temp();
+        for (index, namespace) in ["/project/child", "/project/other", "/other", "/another"]
+            .into_iter()
+            .enumerate()
+        {
+            insert_test_vector(
+                &conn,
+                InsertMemoryParams {
+                    namespace: Some(namespace),
+                    ..mem_params("a1", "outside exact namespace", "semantic")
+                },
+                [index as f32 + 1.0, 0.0],
+            );
+        }
+        let eligible = insert_test_vector(
+            &conn,
+            InsertMemoryParams {
+                namespace: Some("/project"),
+                ..mem_params("a1", "exact namespace", "semantic")
+            },
+            [0.0, 5.0],
+        );
+        let query = [0.0; EMBEDDING_DIM as usize];
+        let ranked = conn
+            .search_vector(&SearchVectorParams {
+                actor_id: "a1",
+                embedding: &query,
+                namespace: Some("/project"),
+                namespace_prefix: None,
+                strategy: Some("semantic"),
+                limit: 1,
+            })
+            .unwrap();
+        assert_eq!(ranked.len(), 1);
+        assert_eq!(ranked[0].0.id, eligible.id);
+    }
+
+    #[test]
+    fn test_search_vector_applies_literal_namespace_prefix_before_limiting() {
+        let (_dir, conn) = open_temp();
+        for (index, namespace) in [
+            "/teamXblue%/notes",
+            "/teamYblue%/notes",
+            "/team_blueX/notes",
+            "/team_blueY/notes",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            insert_test_vector(
+                &conn,
+                InsertMemoryParams {
+                    namespace: Some(namespace),
+                    ..mem_params("a1", "wildcard lookalike", "semantic")
+                },
+                [index as f32 + 1.0, 0.0],
+            );
+        }
+        let eligible = insert_test_vector(
+            &conn,
+            InsertMemoryParams {
+                namespace: Some("/team_blue%/notes"),
+                ..mem_params("a1", "literal prefix descendant", "semantic")
+            },
+            [0.0, 5.0],
+        );
+        let query = [0.0; EMBEDDING_DIM as usize];
+        let ranked = conn
+            .search_vector(&SearchVectorParams {
+                actor_id: "a1",
+                embedding: &query,
+                namespace: None,
+                namespace_prefix: Some("/team_blue%"),
+                strategy: Some("semantic"),
+                limit: 1,
+            })
+            .unwrap();
+        assert_eq!(ranked.len(), 1);
+        assert_eq!(ranked[0].0.id, eligible.id);
+    }
+
+    #[test]
+    fn test_search_vector_applies_strategy_before_limiting() {
+        let (_dir, conn) = open_temp();
+        for distance in 1..=4 {
+            insert_test_vector(
+                &conn,
+                mem_params("a1", "different strategy", "other"),
+                [distance as f32, 0.0],
+            );
+        }
+        let eligible = insert_test_vector(
+            &conn,
+            mem_params("a1", "requested strategy", "semantic"),
+            [0.0, 5.0],
+        );
+        let query = [0.0; EMBEDDING_DIM as usize];
+        let ranked = conn
+            .search_vector(&SearchVectorParams {
+                actor_id: "a1",
+                embedding: &query,
+                namespace: None,
+                namespace_prefix: None,
+                strategy: Some("semantic"),
+                limit: 1,
+            })
+            .unwrap();
+        assert_eq!(ranked.len(), 1);
+        assert_eq!(ranked[0].0.id, eligible.id);
+    }
+
+    #[test]
+    fn test_search_vector_excludes_invalid_and_missing_embeddings() {
+        let (_dir, conn) = open_temp();
+        for distance in 1..=4 {
+            let invalid = insert_test_vector(
+                &conn,
+                mem_params("a1", "invalid with embedding", "semantic"),
+                [distance as f32, 0.0],
+            );
+            conn.consolidate_memory("a1", &invalid.id, &ConsolidateAction::Invalidate)
+                .unwrap();
+        }
+        conn.insert_memory(&mem_params("a1", "valid without embedding", "semantic"))
+            .unwrap();
+        let eligible = insert_test_vector(
+            &conn,
+            mem_params("a1", "valid with embedding", "semantic"),
+            [0.0, 5.0],
+        );
+        let query = [0.0; EMBEDDING_DIM as usize];
+        for limit in [1, 2] {
+            let ranked = conn
+                .search_vector(&SearchVectorParams {
+                    actor_id: "a1",
+                    embedding: &query,
+                    namespace: None,
+                    namespace_prefix: None,
+                    strategy: None,
+                    limit,
+                })
+                .unwrap();
+            assert_eq!(ranked.len(), 1);
+            assert_eq!(ranked[0].0.id, eligible.id);
+        }
+    }
+
+    #[test]
+    fn test_search_vector_orders_l2_distances_and_respects_direct_limits() {
+        let (_dir, conn) = open_temp();
+        let far = insert_test_vector(&conn, mem_params("a1", "far", "semantic"), [0.0, 9.0]);
+        let near = insert_test_vector(&conn, mem_params("a1", "near", "semantic"), [3.0, 4.0]);
+        let middle = insert_test_vector(&conn, mem_params("a1", "middle", "semantic"), [0.0, 6.0]);
+        let query = [0.0; EMBEDDING_DIM as usize];
+        let expected = [
+            (near.id.as_str(), 5.0),
+            (middle.id.as_str(), 6.0),
+            (far.id.as_str(), 9.0),
+        ];
+
+        for (limit, expected_count) in [(0, 0), (2, 2), (u32::MAX, 3)] {
+            let ranked = conn
+                .search_vector(&SearchVectorParams {
+                    actor_id: "a1",
+                    embedding: &query,
+                    namespace: None,
+                    namespace_prefix: None,
+                    strategy: None,
+                    limit,
+                })
+                .unwrap();
+            let actual: Vec<_> = ranked
+                .iter()
+                .map(|(memory, distance)| (memory.id.as_str(), *distance))
+                .collect();
+            assert_eq!(actual, expected[..expected_count]);
+        }
     }
 
     #[test]
