@@ -480,6 +480,227 @@ async fn test_e2e_retention_guidance_on_initialize_and_tool_discovery() {
 }
 
 #[tokio::test]
+async fn test_e2e_consolidation_guidance_on_initialize_and_tool_discovery() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut proc = spawn_server(dir.path());
+    let init = mcp_initialize(&mut proc).await;
+    let guidance = init["result"]["instructions"]
+        .as_str()
+        .unwrap()
+        .split("\n\n")
+        .find(|paragraph| paragraph.starts_with("Memory consolidation:"))
+        .expect("initialize must deliver memory consolidation guidance");
+
+    for rule in [
+        "check active records in the intended store, actor_id, and exact namespace",
+        r#"A create with no namespace uses "default". List that namespace explicitly."#,
+        "Ranked recall finds candidates but can miss an equivalent fact",
+        "memory.list_memory_records with the exact namespace and valid_only: true, across strategies",
+        "Advance by the number of rows returned and stop on an empty page",
+        "Defer the write if the check is incomplete, unstable, or ambiguous",
+        "Skip an equivalent active fact",
+        "memory.update_memory_record on the matching active record",
+        r#"action "update" and new_content"#,
+        r#"For a confirmed withdrawal, use action "invalidate""#,
+        "Both preserve history",
+    ] {
+        assert!(guidance.contains(rule), "missing guidance: {rule}");
+    }
+
+    send_request(&mut proc, 2, "tools/list", json!({})).await;
+    let response = read_response(&mut proc, 2).await;
+    let description = response["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "memory.list_memory_records")
+        .unwrap()["description"]
+        .as_str()
+        .unwrap();
+    assert!(description.contains("ordered by created_at descending"));
+    assert!(!description.contains("in insertion order"));
+}
+
+async fn call_ok_tool(proc: &mut ServerProcess, id: u64, name: &str, args: Value) -> Value {
+    let response = call_tool(proc, id, name, args).await;
+    assert_eq!(response["result"]["isError"], false, "{name}: {response}");
+    extract_tool_text(&response)
+}
+
+#[tokio::test]
+async fn test_e2e_scoped_memory_repeat_correction_and_withdrawal() {
+    use local_memory_mcp::db;
+    use local_memory_mcp::memories::{get_memory, store_memory, InsertMemoryParams};
+
+    const ZIP: &str = "Scout release archives use ZIP.";
+    const TAR: &str = "Scout release archives use TAR.";
+    let dir = tempfile::TempDir::new().unwrap();
+    let (original, other_fact, other_actor, child_namespace) = {
+        let conn = db::open(&dir.path().join("default.db")).unwrap();
+        let seed = |actor_id, namespace, strategy, content, created_at| {
+            let record = store_memory(
+                &conn,
+                &InsertMemoryParams {
+                    actor_id,
+                    namespace,
+                    strategy,
+                    content,
+                    metadata: None,
+                    source_session_id: None,
+                    embedding: None,
+                },
+            )
+            .unwrap();
+            // Keep paged order deterministic without relying on wall-clock timing or row ties.
+            conn.execute(
+                "UPDATE memories SET created_at = ?1 WHERE id = ?2",
+                rusqlite::params![created_at, record.id],
+            )
+            .unwrap();
+            serde_json::to_value(get_memory(&conn, actor_id, &record.id).unwrap()).unwrap()
+        };
+        (
+            seed("scout-a", None, "semantic", ZIP, "2000-01-01T00:00:00Z"),
+            seed(
+                "scout-a",
+                Some("default"),
+                "user_preference",
+                "Keep a release checklist.",
+                "2000-01-02T00:00:00Z",
+            ),
+            seed(
+                "scout-b",
+                Some("default"),
+                "semantic",
+                ZIP,
+                "2000-01-03T00:00:00Z",
+            ),
+            seed(
+                "scout-a",
+                Some("default/child"),
+                "semantic",
+                ZIP,
+                "2000-01-04T00:00:00Z",
+            ),
+        )
+    };
+    assert_eq!(original["namespace"], "default");
+    let mut proc = spawn_server(dir.path());
+    mcp_initialize(&mut proc).await;
+
+    let ranked = call_ok_tool(
+        &mut proc,
+        2,
+        "memory.retrieve_memory_records",
+        json!({"actor_id":"scout-a","namespace":"default","search_query":"bundle"}),
+    )
+    .await;
+    assert_eq!(ranked, json!([]));
+
+    for (offset, expected) in [json!([other_fact]), json!([original]), json!([])]
+        .into_iter()
+        .enumerate()
+    {
+        let page = call_ok_tool(
+            &mut proc, 3 + offset as u64, "memory.list_memory_records",
+            json!({"actor_id":"scout-a","namespace":"default","valid_only":true,"limit":1,"offset":offset}),
+        ).await;
+        assert_eq!(page, expected, "active page at offset {offset}");
+    }
+    // The equivalent record was found on page two, so this client issues no repeat write.
+    let active = call_ok_tool(
+        &mut proc,
+        6,
+        "memory.list_memory_records",
+        json!({"actor_id":"scout-a","namespace":"default"}),
+    )
+    .await;
+    assert_eq!(active, json!([other_fact, original]));
+
+    let replacement = call_ok_tool(
+        &mut proc, 7, "memory.update_memory_record",
+        json!({"actor_id":"scout-a","memory_record_id":original["id"],"action":"update","new_content":TAR}),
+    ).await;
+    let replacement_id = replacement["id"].as_str().unwrap();
+    assert_ne!(replacement["id"], original["id"]);
+    assert_eq!(replacement["actor_id"], original["actor_id"]);
+    assert_eq!(replacement["namespace"], original["namespace"]);
+    assert_eq!(replacement["strategy"], original["strategy"]);
+    assert_eq!(replacement["content"], TAR);
+    assert_eq!(replacement["is_valid"], true);
+    let active = call_ok_tool(
+        &mut proc,
+        8,
+        "memory.list_memory_records",
+        json!({"actor_id":"scout-a","namespace":"default"}),
+    )
+    .await;
+    let active = active.as_array().unwrap();
+    assert_eq!(active.len(), 2);
+    assert!(active.contains(&replacement));
+    assert!(active.contains(&other_fact));
+
+    let withdrawn = call_ok_tool(
+        &mut proc,
+        9,
+        "memory.update_memory_record",
+        json!({"actor_id":"scout-a","memory_record_id":replacement_id,"action":"invalidate"}),
+    )
+    .await;
+    assert_eq!(withdrawn["id"], replacement_id);
+    assert_eq!(withdrawn["content"], TAR);
+    assert_eq!(withdrawn["is_valid"], false);
+    assert_eq!(withdrawn["superseded_by"], Value::Null);
+
+    let active = call_ok_tool(
+        &mut proc,
+        10,
+        "memory.list_memory_records",
+        json!({"actor_id":"scout-a","namespace":"default"}),
+    )
+    .await;
+    assert_eq!(active, json!([other_fact]));
+    let history = call_ok_tool(
+        &mut proc,
+        11,
+        "memory.list_memory_records",
+        json!({"actor_id":"scout-a","namespace":"default","valid_only":false}),
+    )
+    .await;
+    let history = history.as_array().unwrap();
+    assert_eq!(history.len(), 3);
+    assert!(history.contains(&withdrawn));
+    assert!(history.contains(&other_fact));
+    let preserved = history
+        .iter()
+        .find(|record| record["id"] == original["id"])
+        .unwrap();
+    assert_eq!(preserved["content"], ZIP);
+    assert_eq!(preserved["is_valid"], false);
+    assert_eq!(preserved["superseded_by"], replacement_id);
+
+    let unfiltered = call_ok_tool(
+        &mut proc,
+        12,
+        "memory.list_memory_records",
+        json!({"actor_id":"scout-a"}),
+    )
+    .await;
+    let unfiltered = unfiltered.as_array().unwrap();
+    assert_eq!(unfiltered.len(), 2);
+    assert!(unfiltered.contains(&other_fact));
+    assert!(unfiltered.contains(&child_namespace));
+    let other_scope = call_ok_tool(
+        &mut proc,
+        13,
+        "memory.list_memory_records",
+        json!({"actor_id":"scout-b","namespace":"default","valid_only":false}),
+    )
+    .await;
+    assert_eq!(other_scope, json!([other_actor]));
+}
+
+#[tokio::test]
 async fn test_e2e_namespace_deregistration_preserves_other_actors_and_child_paths() {
     let dir = tempfile::TempDir::new().unwrap();
     let mut proc = spawn_server(dir.path());

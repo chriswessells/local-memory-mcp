@@ -69,3 +69,4 @@
 | 2026-12-25 | Issue #7 | Specification, design, implementation, regression testing and independent review for filtered vector retrieval. | ~11 min |
 | 2026-12-26 | Issue #13 | ~7 min | Graph Orchestrator specification, design, execution plan, implementation, independent reviews, stdio tests, and local provenance. |
 | 2026-12-26 | Issue #10 | ~7 min | Graph Orchestrator spec, design, policy implementation, synthetic and stdio checks, and independent review. |
+| 2026-12-26 | Issue #11 | ~8 min | Graph Orchestrator specification, scoped design, guidance, synthetic cases, stdio tests, review, and provenance. |
