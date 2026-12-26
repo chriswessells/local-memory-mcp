@@ -77,6 +77,8 @@ Requires Rust toolchain and a C compiler (for bundled SQLite).
 
 ## MCP Server Configuration
 
+For Kiro CLI steering and setup, see the [Kiro memory integration guide](integrations/kiro/README.md).
+
 Add to your MCP client config (Kiro, Claude Desktop, etc.):
 
 ```json
