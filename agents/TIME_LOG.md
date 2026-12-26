@@ -77,3 +77,4 @@
 | 2026-12-26 | Issue #16 | ~11 min | Portable skill and examples, independent design and implementation review, stdio checks, and content-bound evidence verification. |
 | 2026-12-26 | Issue #17 | ~6 min before CI | Standing client policy, independent reviews, synthetic walkthroughs, Rust verification, named provenance, and two upstream workflow reports. |
 | 2026-12-26 | Issue #19 | ~12 min before CI | Kiro integration spec, design and documentation, focused setup checks, disposable MCP control, workflow feedback, and a draft pending Kiro sign-in. |
+| 2026-12-26 | Issue #19 restart verification | ~4 min before CI | Observed both Kiro V2 processes on CLI 3.14.0, matched scoped retrieval and clean shutdown traces, and registered independent AC-5 approval. |

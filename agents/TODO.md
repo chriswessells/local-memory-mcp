@@ -35,6 +35,7 @@
 - [x] Issue #14: Ship seven synthetic protocol and live Codex evaluation fixtures. Record comparable before-and-after observations, state effects, and evidence gaps.
 - [x] Issue #16: Ship the portable persistent-memory skill and verify all eight worked calls against live MCP schemas and scoped state.
 - [x] Issue #17: Publish standalone standing memory instructions for MCP clients. Verify the copied policy without the skill and trace all eight criteria in the named run.
+- [x] Issue #19: Document Kiro steering and optional skill setup. Verify exact-scope recall after an authenticated two-process Kiro restart and trace all six criteria.
 
 ## In Progress
 
