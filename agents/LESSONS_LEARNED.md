@@ -162,3 +162,9 @@ Capture what went wrong, what surprised us, and what we'd do differently.
 - **wget needs explicit TLS enforcement.** Unlike curl's `--proto '=https' --tlsv1.2`, wget has no HTTPS-only flag in older versions. `--secure-protocol=TLSv1_2` is the closest equivalent.
 - **Restrict tar extraction to expected filenames.** `tar xzf archive.tar.gz binary-name` only extracts the named file, preventing path traversal from malicious archives.
 - **Atomic install = temp-then-rename on target filesystem.** `cp` to `.tmp` in the install dir, then `mv` (atomic rename on same filesystem). Never `mv` across filesystems — it falls back to copy+delete which can leave truncated files.
+
+## Issue #13 — Graph Engineering workflow
+
+- **Scope plans and evidence by ticket and run.** The DAG generator selects every approved design, including completed tickets, and each generated plan starts at wave 1. Historical wave reviews can therefore collide with a new run. The issue #13 run used an isolated state directory with links to the active spec, design, source, tests, and review. A first-class run manifest and a design selector would make this reproducible.
+- **Bind approval and test evidence to the reviewed change.** A scratch fixture with a `NEEDS_CHANGES` verdict and the word `APPROVED` in its review history was counted as approved by the provenance builder. Parse structured role verdicts, require the roles declared by the plan, and tie each criterion to named tests and the source revision.
+- **Align role instructions and scaffolds.** Reviewers return findings while the orchestrator persists them. Shared templates should specify that ownership, resolve links to one review protocol, validate the role-specific verdicts, and generate the required frontmatter.

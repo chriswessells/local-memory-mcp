@@ -1,6 +1,7 @@
 mod common;
 
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, BufWriter};
@@ -311,6 +312,258 @@ async fn test_e2e_delete_store_in_use_by_another_server() {
     assert_eq!(extract_tool_text(&deleted)["deleted"], true);
     assert!(!db.exists());
     assert!(!wal.exists());
+}
+
+#[tokio::test]
+async fn test_e2e_initialization_guidance_matches_tool_schemas() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut proc = spawn_server(dir.path());
+
+    let init = mcp_initialize(&mut proc).await;
+    let instructions = init["result"]["instructions"].as_str().unwrap();
+    let paragraph = |prefix| {
+        instructions
+            .split("\n\n")
+            .find(|paragraph| paragraph.starts_with(prefix))
+            .unwrap()
+    };
+
+    send_request(&mut proc, 2, "tools/list", json!({})).await;
+    let response = read_response(&mut proc, 2).await;
+    let tools = response["result"]["tools"].as_array().unwrap();
+    let schema =
+        |name: &str| &tools.iter().find(|tool| tool["name"] == name).unwrap()["inputSchema"];
+    let requires_actor = |schema: &Value| {
+        schema["required"]
+            .as_array()
+            .is_some_and(|fields| fields.iter().any(|field| field == "actor_id"))
+    };
+    let actor_exceptions: BTreeSet<_> = tools
+        .iter()
+        .filter(|tool| !requires_actor(&tool["inputSchema"]))
+        .map(|tool| tool["name"].as_str().unwrap())
+        .filter(|name| !name.starts_with("store."))
+        .collect();
+    assert_eq!(
+        actor_exceptions,
+        BTreeSet::from([
+            "memory.create_namespace",
+            "memory.delete_expired_events",
+            "memory.list_namespaces",
+        ])
+    );
+    assert!(requires_actor(schema("memory.delete_namespace")));
+    for tool in [
+        "store.current",
+        "store.delete",
+        "store.list",
+        "store.switch",
+    ] {
+        assert!(!requires_actor(schema(tool)), "{tool} requires actor_id");
+    }
+    let actor_guidance = paragraph("actor_id:");
+    let exception_guidance = actor_guidance
+        .split_once("except ")
+        .expect("actor guidance must identify exceptions")
+        .1
+        .split_once(". ")
+        .unwrap()
+        .0;
+    let documented_exceptions: BTreeSet<_> = exception_guidance
+        .split(|ch: char| ch.is_whitespace() || ch == ',')
+        .filter(|word| word.contains('.'))
+        .collect();
+    assert_eq!(
+        documented_exceptions,
+        actor_exceptions.into_iter().chain(["store.*"]).collect()
+    );
+    assert!(actor_guidance.contains("across all actors in the active store"));
+
+    let namespace_guidance = paragraph("namespace:");
+    assert!(namespace_guidance.contains("active store's shared namespace registry"));
+    assert!(namespace_guidance.contains("only explicitly registered paths"));
+    assert!(namespace_guidance.contains("only the supplied actor's memories"));
+    assert!(namespace_guidance.contains("exact named, registered namespace"));
+    assert!(namespace_guidance.contains("removes the shared registry entry"));
+
+    let listing_schema = schema("memory.list_memory_records");
+    assert_eq!(listing_schema["required"], json!(["actor_id"]));
+    let fields: BTreeSet<_> = listing_schema["properties"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let filters = ["namespace", "namespace_prefix", "strategy", "valid_only"];
+    let pagination = ["limit", "offset"];
+    assert_eq!(
+        fields,
+        filters
+            .into_iter()
+            .chain(pagination)
+            .chain(["actor_id"])
+            .collect()
+    );
+    let metadata_guidance = paragraph("metadata:");
+    assert!(metadata_guidance.contains("stored as-is with a memory record"));
+    assert!(
+        metadata_guidance.contains("memory.list_memory_records does not support a metadata filter")
+    );
+    let (_, listing_guidance) = metadata_guidance
+        .split_once("It supports ")
+        .expect("metadata guidance must state the supported listing parameters");
+    assert_eq!(
+        listing_guidance,
+        "namespace, namespace_prefix, strategy, and valid_only filters, with limit and offset for pagination."
+    );
+}
+
+#[tokio::test]
+async fn test_e2e_namespace_deregistration_preserves_other_actors_and_child_paths() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut proc = spawn_server(dir.path());
+    mcp_initialize(&mut proc).await;
+
+    let response = call_tool(
+        &mut proc,
+        2,
+        "memory.create_namespace",
+        json!({"name": "/project"}),
+    )
+    .await;
+    assert_eq!(
+        extract_tool_text(&response)["namespace"]["name"],
+        "/project"
+    );
+
+    let fixtures = [
+        (3, "actor-a", "/project", "exact path to delete"),
+        (4, "actor-b", "/project", "other actor's record"),
+        (5, "actor-a", "/project/child", "unregistered child record"),
+    ];
+    let mut record_ids = Vec::new();
+    for (id, actor, path, content) in fixtures {
+        let response = call_tool(
+            &mut proc,
+            id,
+            "memory.create_memory_record",
+            json!({"actor_id": actor, "namespace": path, "content": content, "strategy": "core"}),
+        )
+        .await;
+        record_ids.push(
+            extract_tool_text(&response)["id"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        );
+    }
+    let response = call_tool(&mut proc, 6, "memory.list_namespaces", json!({})).await;
+    let listing = extract_tool_text(&response);
+    let namespaces = listing["namespaces"].as_array().unwrap();
+    assert_eq!(namespaces.len(), 1);
+    assert_eq!(namespaces[0]["name"], "/project");
+
+    let response = call_tool(
+        &mut proc,
+        7,
+        "memory.delete_namespace",
+        json!({"actor_id": "actor-a", "name": "/project"}),
+    )
+    .await;
+    assert_eq!(
+        extract_tool_text(&response),
+        json!({"deleted": true, "memories_deleted": 1})
+    );
+    let response = call_tool(&mut proc, 8, "memory.list_namespaces", json!({})).await;
+    assert_eq!(extract_tool_text(&response)["namespaces"], json!([]));
+
+    for (id, actor, path, expected_ids) in [
+        (9, "actor-a", "/project", vec![]),
+        (10, "actor-b", "/project", vec![record_ids[1].as_str()]),
+        (
+            11,
+            "actor-a",
+            "/project/child",
+            vec![record_ids[2].as_str()],
+        ),
+    ] {
+        let response = call_tool(
+            &mut proc,
+            id,
+            "memory.list_memory_records",
+            json!({"actor_id": actor, "namespace": path}),
+        )
+        .await;
+        let records = extract_tool_text(&response);
+        let ids: Vec<_> = records
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|record| record["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, expected_ids, "{actor} at {path}");
+    }
+}
+
+#[tokio::test]
+async fn test_e2e_expiration_cleanup_applies_across_actors() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut proc = spawn_server(dir.path());
+    mcp_initialize(&mut proc).await;
+
+    for (id, actor, expiry) in [
+        (2, "actor-a", "2000-01-01T00:00:00Z"),
+        (3, "actor-b", "2000-01-01T00:00:00Z"),
+    ] {
+        let response = call_tool(
+            &mut proc,
+            id,
+            "memory.create_event",
+            json!({
+                "actor_id": actor, "session_id": "session", "event_type": "conversation",
+                "role": "user", "content": "expired", "expires_at": expiry
+            }),
+        )
+        .await;
+        assert!(extract_tool_text(&response)["id"].is_string());
+    }
+    let response = call_tool(
+        &mut proc,
+        4,
+        "memory.create_event",
+        json!({
+            "actor_id": "actor-b", "session_id": "session", "event_type": "conversation",
+            "role": "user", "content": "retain", "expires_at": "2999-01-01T00:00:00Z"
+        }),
+    )
+    .await;
+    let retained = extract_tool_text(&response)["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let response = call_tool(&mut proc, 5, "memory.delete_expired_events", json!({})).await;
+    assert_eq!(extract_tool_text(&response)["deleted"], 2);
+    for (id, actor, expected_ids) in [
+        (6, "actor-a", vec![]),
+        (7, "actor-b", vec![retained.as_str()]),
+    ] {
+        let response = call_tool(
+            &mut proc,
+            id,
+            "memory.list_events",
+            json!({"actor_id": actor, "session_id": "session"}),
+        )
+        .await;
+        let events = extract_tool_text(&response);
+        let ids: Vec<_> = events
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|event| event["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, expected_ids, "{actor}");
+    }
 }
 
 #[tokio::test]

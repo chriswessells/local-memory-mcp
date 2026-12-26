@@ -67,3 +67,4 @@
 | 2026-12-25 | Issue #6 | Cross-process store locks and two-server MCP regression test. Confirmed WAL data survives refused deletion. | ~5 min |
 | 2026-12-25 | Issue #8 | Specification, design, implementation, regression testing and independent review for store-switch recovery. | ~10 min |
 | 2026-12-25 | Issue #7 | Specification, design, implementation, regression testing and independent review for filtered vector retrieval. | ~11 min |
+| 2026-12-26 | Issue #13 | ~7 min | Graph Orchestrator specification, design, execution plan, implementation, independent reviews, stdio tests, and local provenance. |
