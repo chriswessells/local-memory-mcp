@@ -108,8 +108,17 @@ def same_object(first, second):
     return identity(first) == identity(second)
 
 
-def file_image(data, permissions):
-    return {"kind": "file", "mode": permissions, "data": base64.b64encode(data).decode("ascii")}
+def file_image(data, permissions, *, uid=None, gid=None):
+    return {
+        "kind": "file", "mode": permissions, "uid": os.geteuid() if uid is None else uid,
+        "gid": os.getegid() if gid is None else gid, "data": base64.b64encode(data).decode("ascii"),
+    }
+
+
+def replacement_image(data, existing, default_mode):
+    if existing is None:
+        return file_image(data, default_mode)
+    return file_image(data, existing["mode"], uid=existing["uid"], gid=existing["gid"])
 
 
 def directory_image(permissions):
@@ -226,7 +235,7 @@ def snapshot_at(parent, leaf, display, maximum):
             or opened.st_mtime_ns != checked.st_mtime_ns
             or opened.st_ctime_ns != checked.st_ctime_ns):
         raise ProfileError(f"file is too large or changed while reading: {display}")
-    return file_image(data, mode(opened))
+    return file_image(data, mode(opened), uid=opened.st_uid, gid=opened.st_gid)
 
 
 def reject_file_acl(fd, path):
@@ -402,7 +411,7 @@ def hook_content(project, existing, command):
             raise ValueError("configuration values cannot round-trip")
     except (ValueError, UnicodeError, RecursionError) as error:
         raise ProfileError(f"invalid or unsupported hook configuration: {destination}") from error
-    return file_image(new_bytes, 0o644 if existing is None else existing["mode"])
+    return replacement_image(new_bytes, existing, 0o644)
 
 
 def checked_image(image):
@@ -414,8 +423,9 @@ def checked_image(image):
         raise ValueError("invalid file mode")
     if image.get("kind") == "dir" and set(image) == {"kind", "mode"}:
         return
-    if image.get("kind") == "file" and set(image) == {"kind", "mode", "data"}:
-        if len(image_bytes(image)) <= MAX_FILE_SIZE:
+    if image.get("kind") == "file" and set(image) == {"kind", "mode", "uid", "gid", "data"}:
+        if (all(type(image[key]) is int and 0 <= image[key] < 2**32 - 1 for key in ("uid", "gid"))
+                and len(image_bytes(image)) <= MAX_FILE_SIZE):
             return
     raise ValueError("invalid file state")
 
@@ -551,7 +561,7 @@ class Profile:
                 self.plan_install()
         self.guard["state"] = self.record
         self.guard["root_ids"] = self.root_ids
-        self.check_transaction_size()
+        self.check_transaction_preflight()
 
     def read_state(self):
         image = self.state.snapshot(self.state_name, MAX_STATE_SIZE)
@@ -621,7 +631,7 @@ class Profile:
 
         self.changes = []
         self.add_change("project", self.selected, existing,
-                        file_image(instructions, 0o644 if existing is None else existing["mode"]))
+                        replacement_image(instructions, existing, 0o644))
         if self.project.snapshot(SKILL) is not None:
             raise ProfileError(f"unowned persistent-memory skill already exists: {self.project.path / SKILL}")
         self.add_parents(SKILL + "/SKILL.md")
@@ -796,11 +806,12 @@ class Profile:
             "scratch": None,
         }
 
-    def check_transaction_size(self):
+    def check_transaction_preflight(self):
         if not self.changes:
             return
         pending = self.record if self.action == "recover" else self.pending_record()
         max_identity = [2**64 - 1, 2**64 - 1]
+        groups = {os.getegid(), *os.getgroups()}
         directories = {**self.directories}
         entries = []
         for step in self.changes:
@@ -809,6 +820,11 @@ class Profile:
                 continue
             if after["kind"] == "file" and len(image_bytes(after)) > MAX_FILE_SIZE:
                 raise ProfileError(f"generated file exceeds size limit: {self.areas[step['area']].path / step['name']}")
+            if after["kind"] == "file" and (
+                after["uid"] != os.geteuid() or after["gid"] not in groups
+            ):
+                path = self.areas[step["area"]].path / step["name"]
+                raise ProfileError(f"cannot preserve file owner or group: {path}. {MANUAL}")
             if after["kind"] == "dir":
                 directories[step["name"]] = max_identity
             entries.append({"area": step["area"], "name": step["name"], "kind": after["kind"],
@@ -998,8 +1014,18 @@ class Profile:
             os.fsync(output.fileno())
             self.on_event("scratch_written", path.with_name(scratch))
             write_all(output, content[midpoint:])
-            os.fchmod(output.fileno(), step["after"]["mode"])
+            approved = step["after"]
+            created = os.fstat(output.fileno())
+            if created.st_uid != approved["uid"]:
+                raise ProfileError(f"cannot preserve file owner: {path}")
+            if created.st_gid != approved["gid"]:
+                os.fchown(output.fileno(), -1, approved["gid"])
+            os.fchmod(output.fileno(), approved["mode"])
             os.fsync(output.fileno())
+            prepared = os.fstat(output.fileno())
+            if (prepared.st_uid != approved["uid"] or prepared.st_gid != approved["gid"]
+                    or mode(prepared) != approved["mode"]):
+                raise ProfileError(f"cannot preserve file owner, group, or permissions: {path}")
             reject_file_acl(output.fileno(), path.with_name(scratch))
             self.publish_scratch(step, area, parent, leaf, scratch, output.fileno())
         self.update_scratch(None)

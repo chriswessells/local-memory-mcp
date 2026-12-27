@@ -83,14 +83,15 @@ def snapshot(root):
     """Compare content, type and permissions without following redirected fixtures."""
     entries = {}
     for path in sorted(root.rglob("*")):
-        mode = stat.S_IMODE(path.lstat().st_mode)
+        attributes = path.lstat()
+        mode = stat.S_IMODE(attributes.st_mode)
         if path.is_symlink():
             value = ("link", mode, os.readlink(path))
         elif path.is_dir():
             value = ("dir", mode)
         else:
             value = ("file", mode, path.read_bytes())
-        entries[path.relative_to(root)] = value
+        entries[path.relative_to(root)] = (*value, attributes.st_uid, attributes.st_gid)
     return entries
 
 
@@ -344,6 +345,7 @@ class InstallerProfileTests(unittest.TestCase):
         # AC-3, AC-5, AC-6. Verify the actual command without running it.
         original_hooks = self.populate_client()
         hook_path = self.project / ".codex/hooks.json"
+        hook_attributes = hook_path.stat()
         project_before = snapshot(self.project)
         home_before = snapshot(self.home)
         state_before = snapshot(self.state)
@@ -355,6 +357,11 @@ class InstallerProfileTests(unittest.TestCase):
         self.assert_binary(self.install(*args, "--approve", token))
         self.assert_installed_skill()
 
+        installed_hook_attributes = hook_path.stat()
+        self.assertEqual(
+            (installed_hook_attributes.st_uid, installed_hook_attributes.st_gid),
+            (hook_attributes.st_uid, hook_attributes.st_gid),
+        )
         hooks = json.loads(hook_path.read_bytes())
         self.assertEqual(hooks["unrelated"], original_hooks["unrelated"])
         self.assertEqual(hooks["hooks"]["Stop"], original_hooks["hooks"]["Stop"])
@@ -484,6 +491,38 @@ class InstallerProfileTests(unittest.TestCase):
         self.assertIn("acl", output.lower())
         self.assertEqual(subprocess.check_output(command, timeout=10), before)
         self.assertFalse(self.download_log.exists())
+
+    def test_replacement_and_removal_preserve_existing_instruction_group(self):
+        # AC-4, AC-5, AC-6. Mode 0640 grants read to the specific existing group.
+        # The authorized copy must preserve that group through both replacements.
+        source = b"shared project instructions\n"
+        path = self.write(self.project, "AGENTS.md", source, mode=0o640)
+        original = path.stat()
+        groups = set(os.getgroups()) - {original.st_gid, os.getegid()}
+        args = self.args()
+        stale_token, _ = self.preview(args)
+        for group in sorted(groups):
+            try:
+                os.chown(path, -1, group)
+            except PermissionError:
+                continue
+            break
+        else:
+            self.skipTest("fixture user cannot assign a different supplementary group")
+
+        self.assertEqual(path.stat().st_gid, group)
+        self.rejects_without_writes([*args, "--approve", stale_token])
+        self.assertFalse(self.download_log.exists())
+        self.apply(args)
+        self.assertIn(SOURCE_INSTRUCTIONS.read_bytes().rstrip(), path.read_bytes())
+        expected = (original.st_uid, group, 0o640)
+        installed = path.stat()
+        self.assertEqual((installed.st_uid, installed.st_gid, stat.S_IMODE(installed.st_mode)), expected)
+
+        self.apply(self.args(action="remove"))
+        self.assertEqual(path.read_bytes(), source)
+        restored = path.stat()
+        self.assertEqual((restored.st_uid, restored.st_gid, stat.S_IMODE(restored.st_mode)), expected)
 
     def test_advanced_refuses_executable_path_below_writable_ancestor(self):
         # AC-3, AC-5. The private leaf cannot make a writable parent trustworthy.
