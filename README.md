@@ -64,7 +64,9 @@ Custom install directory:
 INSTALL_DIR=/usr/local/bin bash install.sh
 ```
 
-Supported platforms: Linux x86_64, Linux aarch64, macOS arm64 (Apple Silicon), Windows x86_64.
+The Bash installer supports Linux x86_64, Linux aarch64, and macOS arm64 (Apple Silicon). Windows x86_64 binaries are available on the [releases page](https://github.com/chriswessells/local-memory-mcp/releases/latest).
+
+Basic installs only the server. For optional project instructions, skills, or the Codex startup hook, see the [installer profile guide](docs/installer-profiles.md).
 
 ### Build from source
 

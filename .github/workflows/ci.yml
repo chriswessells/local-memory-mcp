@@ -19,6 +19,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
@@ -27,6 +28,27 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: runner.os == 'macOS'
+        with:
+          enable-cache: false
+      - name: Check Bash installer profiles
+        if: runner.os != 'Windows'
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            export PATH="/usr/bin:$PATH"
+            python=/usr/bin/python3
+          else
+            python_runtime=$(mktemp -d "$GITHUB_WORKSPACE/.installer-python.XXXXXXXX")
+            trap 'rm -rf -- "$python_runtime"' EXIT
+            export UV_PYTHON_INSTALL_DIR="$python_runtime"
+            uv --no-config python install --no-bin 3.12
+            python=$(uv --no-config python find --managed-python 3.12)
+            export PATH="$(dirname -- "$python"):$PATH"
+          fi
+          "$python" -c 'import pathlib, sys; print(sys.version); print(pathlib.Path(sys.executable).resolve()); raise SystemExit(sys.version_info < (3, 11))'
+          bash -n install.sh
+          "$python" -m unittest discover -s tests -p test_installer_profiles.py
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
