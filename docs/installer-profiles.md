@@ -14,7 +14,7 @@ All 25 installer fixture tests passed on macOS 27.3.1 (Darwin arm64) with Bash 3
 
 ## Install Basic
 
-Run either command from a checkout or downloaded copy of the installer. The installer prints the absolute server path and registration details. The [README](../README.md#install) also shows the streamed, server-only command.
+Run either command from a checkout or downloaded copy of the installer. The installer prints the server installation path and registration details. If you supply a relative `INSTALL_DIR`, resolve the printed path to an absolute path before registering the server. The [README](../README.md#install) also shows the streamed, server-only command.
 
 ```bash
 bash install.sh
@@ -25,7 +25,7 @@ bash install.sh --profile basic
 
 Use a reviewed local checkout of local-memory-mcp with its helper and bundled client assets. On the supported Unix platforms, install Bash, Git, Python 3.11 or newer and Codex. Run `codex --version` yourself and confirm it reports `0.180.0`. The installer locates the executable on your PATH and binds its identity and your asserted version to the preview.
 
-Set `project` to the exact physical Git root of the project you want to configure. Use an existing physical binary directory and an existing state directory owned by your account with mode `0700`. Place both outside the project, and keep the binary directory outside the state directory. Keep state in a stable location for reapply, removal and recovery. It may contain copies of affected files needed to restore their original contents. For Advanced, both the private adapter path and the Python executable need trusted ancestry. Every ancestor must be owned by root or your account and writable only by its owner. A shared temporary directory or writable ACL can make the location unsuitable. Some default Python installations also have group-writable ancestors. If the installer reports this, put a trusted Python on your PATH and preview again, or follow the [manual hook setup](memory-lifecycle-hooks.md#enable-in-one-codex-project) using a trusted interpreter.
+Set `project` to the exact physical Git root of the project you want to configure. Use absolute, physically resolved paths for the project, existing binary directory, and existing state directory. The state directory must be owned by your account with mode `0700`. Place both directories outside the project, and keep the binary directory outside the state directory. Keep state in a stable location for reapply, removal and recovery. It may contain copies of affected files needed to restore their original contents. For Advanced, both the private adapter path and the Python executable need trusted ancestry. Every ancestor must be owned by root or your account and writable only by its owner. A shared temporary directory or writable ACL can make the location unsuitable. Some default Python installations also have group-writable ancestors. If the installer reports this, put a trusted Python on your PATH and preview again, or follow the [manual hook setup](memory-lifecycle-hooks.md#enable-in-one-codex-project) using a trusted interpreter.
 
 From the installer checkout, adjust the paths and choose the profile before previewing. The example assumes that the directories have already been created with the required permissions.
 

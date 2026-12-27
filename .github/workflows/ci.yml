@@ -19,6 +19,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
@@ -28,15 +29,20 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
-        if: runner.os != 'Windows'
+        if: runner.os == 'macOS'
         with:
           python-version: '3.12'
       - name: Check Bash installer profiles
         if: runner.os != 'Windows'
         run: |
-          python3 -c 'import pathlib, sys; print(sys.version); print(pathlib.Path(sys.executable).resolve())'
+          python=python3
+          if [ "$RUNNER_OS" = Linux ]; then
+            export PATH="/usr/bin:$PATH"
+            python=/usr/bin/python3
+          fi
+          "$python" -c 'import pathlib, sys; print(sys.version); print(pathlib.Path(sys.executable).resolve()); raise SystemExit(sys.version_info < (3, 11))'
           bash -n install.sh
-          python3 -m unittest discover -s tests -p test_installer_profiles.py
+          "$python" -m unittest discover -s tests -p test_installer_profiles.py
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
