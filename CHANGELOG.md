@@ -4,6 +4,8 @@
 
 - MCP initialization now advises clients when to recall scoped context, save a durable decision, correct a record, or answer without using memory.
 
+- Added opt-in Standard and Advanced installer profiles for Codex CLI 0.180.0. Preview, authorize, remove, or recover project instructions, the persistent-memory skill, and the optional startup hook. The default Basic path installs only the server. [Issue #21](https://github.com/chriswessells/local-memory-mcp/issues/21) · [PR #41](https://github.com/chriswessells/local-memory-mcp/pull/41)
+
 ## v0.2.0.1
 
 ### Breaking changes

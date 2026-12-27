@@ -39,6 +39,7 @@
 - [x] Issue #19: Document Kiro steering and optional skill setup. Verify exact-scope recall after an authenticated two-process Kiro restart and trace all six criteria.
 - [x] Issue #18: Add the Codex instructions and optional skill guide. Verify scoped continuation and skill-assisted correction with disposable authenticated CLI trials.
 - [x] Issue #15: Document Kiro and Codex setup and provide a disposable save, restart, and recall exercise. Track remote wiki and CI verification in the issue.
+- [x] [Issue #21](https://github.com/chriswessells/local-memory-mcp/issues/21): Add opt-in Codex installer profiles with preview, scoped removal and interruption recovery. All 24 local installer fixture tests passed on macOS arm64. [PR #41](https://github.com/chriswessells/local-memory-mcp/pull/41)
 
 ## In Progress
 

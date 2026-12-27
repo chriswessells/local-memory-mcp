@@ -6,14 +6,18 @@ REPO="chriswessells/local-memory-mcp"
 BINARY="local-memory-mcp"
 INSTALL_DIR="${INSTALL_DIR:-$HOME/.local/bin}"
 WORK_DIR=""
+BINARY_TMP=""
 
 cleanup() {
-  [ -n "$WORK_DIR" ] && rm -rf "$WORK_DIR"
-  rm -f "$INSTALL_DIR/.$BINARY.tmp"
+  [ -z "$WORK_DIR" ] || rm -rf -- "$WORK_DIR"
+  [ -z "$BINARY_TMP" ] || rm -f -- "$BINARY_TMP"
 }
-trap cleanup EXIT INT TERM
 
-main() {
+install_basic() {
+  trap cleanup EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+
   # Platform detection
   local OS ARCH TARGET
   OS=$(uname -s)
@@ -67,7 +71,7 @@ main() {
 
   # Verify checksum
   local EXPECTED ACTUAL
-  EXPECTED=$(grep -F "$TARBALL" "$WORK_DIR/SHA256SUMS.txt" | awk '{print $1}')
+  EXPECTED=$(awk -v archive="$TARBALL" '$2 == archive { print $1 }' "$WORK_DIR/SHA256SUMS.txt")
   if [ -z "$EXPECTED" ]; then
     echo "error: checksum not found for ${TARBALL}"
     exit 1
@@ -89,16 +93,24 @@ main() {
   # Extract and verify
   # Extract only the expected binary
   tar xzf "$WORK_DIR/$TARBALL" -C "$WORK_DIR" "$BINARY"
-  if [ ! -f "$WORK_DIR/$BINARY" ]; then
+  if [ ! -f "$WORK_DIR/$BINARY" ] || [ -L "$WORK_DIR/$BINARY" ]; then
     echo "error: binary not found in archive"
     exit 1
   fi
 
   # Atomic install
   mkdir -p "$INSTALL_DIR"
-  cp "$WORK_DIR/$BINARY" "$INSTALL_DIR/.$BINARY.tmp"
-  chmod +x "$INSTALL_DIR/.$BINARY.tmp"
-  mv "$INSTALL_DIR/.$BINARY.tmp" "$INSTALL_DIR/$BINARY"
+  if [ -L "$INSTALL_DIR/$BINARY" ] || {
+    [ -e "$INSTALL_DIR/$BINARY" ] && [ ! -f "$INSTALL_DIR/$BINARY" ]
+  }; then
+    echo "error: install destination is not a regular file: $INSTALL_DIR/$BINARY" >&2
+    return 1
+  fi
+  BINARY_TMP=$(mktemp "$INSTALL_DIR/.$BINARY.XXXXXXXX")
+  cp "$WORK_DIR/$BINARY" "$BINARY_TMP"
+  chmod 0755 "$BINARY_TMP"
+  mv -f -- "$BINARY_TMP" "$INSTALL_DIR/$BINARY"
+  BINARY_TMP=""
 
   echo "Installed ${BINARY} to ${INSTALL_DIR}/${BINARY}"
 
@@ -122,6 +134,62 @@ Add to your MCP config:
   }
 }
 EOF
+}
+
+usage() {
+  cat <<'EOF'
+Usage: bash install.sh [--profile basic]
+       bash install.sh --profile standard|advanced --client codex \
+         --project-root ABSOLUTE_PATH --state-dir ABSOLUTE_PATH \
+         --codex-version 0.180.0 [--approve TOKEN]
+       bash install.sh --remove|--recover --profile standard|advanced \
+         --client codex --project-root ABSOLUTE_PATH --state-dir ABSOLUTE_PATH \
+         [--approve TOKEN]
+
+Basic (default) installs the server without prompting or changing client files.
+Standard (recommended) adds project instructions and the persistent-memory skill.
+Advanced adds the supported Codex startup hook and leaves hook trust to you.
+
+For Standard and Advanced, run from a reviewed checkout. Without --approve,
+the installer only shows the plan. See docs/installer-profiles.md for prerequisites
+and manual Codex, Kiro, Claude Code, and unsupported-platform setup.
+EOF
+}
+
+main() {
+  if [ "$#" -eq 0 ]; then
+    install_basic
+    return
+  fi
+  if [ "$#" -eq 1 ] && { [ "$1" = "--help" ] || [ "$1" = "-h" ]; }; then
+    usage
+    return
+  fi
+  if [ "$#" -eq 2 ] && [ "$1" = "--profile" ]; then
+    case "$2" in
+      [Bb][Aa][Ss][Ii][Cc]) install_basic; return ;;
+    esac
+  fi
+  case "$1" in
+    --profile|--client|--project-root|--state-dir|--codex-version|--approve|--remove|--recover) ;;
+    *) usage >&2; return 2 ;;
+  esac
+
+  local source_path="${BASH_SOURCE[0]:-}" source_dir python
+  if [ ! -f "$source_path" ]; then
+    echo "error: client profiles require a reviewed local checkout. See docs/installer-profiles.md." >&2
+    return 2
+  fi
+  source_dir=$(cd -- "$(dirname -- "$source_path")" && pwd -P)
+  if [ ! -f "$source_dir/scripts/install-client-profile.py" ]; then
+    echo "error: client profiles require a reviewed local checkout. See docs/installer-profiles.md." >&2
+    return 2
+  fi
+  if ! python=$(type -P python3) || ! "$python" -I -B -c 'import sys; raise SystemExit(sys.version_info < (3, 11))'; then
+    echo "error: client profiles require Python 3.11 or later. See docs/installer-profiles.md for manual setup." >&2
+    return 2
+  fi
+  exec "$python" -I -B "$source_dir/scripts/install-client-profile.py" "$@"
 }
 
 main "$@"
