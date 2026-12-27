@@ -35,13 +35,12 @@
 - [x] Issue #14: Ship seven synthetic protocol and live Codex evaluation fixtures. Record comparable before-and-after observations, state effects, and evidence gaps.
 - [x] Issue #16: Ship the portable persistent-memory skill and verify all eight worked calls against live MCP schemas and scoped state.
 - [x] Issue #17: Publish standalone standing memory instructions for MCP clients. Verify the copied policy without the skill and trace all eight criteria in the named run.
+- [x] Issue #20: Ship Claude Code standing instructions and optional skill setup. Verify scoped recall across two authenticated disposable client launches.
 - [x] Issue #19: Document Kiro steering and optional skill setup. Verify exact-scope recall after an authenticated two-process Kiro restart and trace all six criteria.
 - [x] Issue #18: Add the Codex instructions and optional skill guide. Verify scoped continuation and skill-assisted correction with disposable authenticated CLI trials.
 - [x] Issue #15: Document Kiro and Codex setup and provide a disposable save, restart, and recall exercise. Track remote wiki and CI verification in the issue.
 
 ## In Progress
-
-- [ ] Issue #20: Ship Claude Code standing instructions and optional skill setup. Verify scoped recall across two authenticated disposable client launches.
 
 - [ ] Issue #6: Coordinate store opens and deletion across servers. Includes an MCP regression test with uncheckpointed WAL data and filename aliases.
 

@@ -81,3 +81,4 @@
 | 2026-12-26 | Issue #18 | ~19 min before CI | Specification and design reviews, Codex adapter, protected disposable trials, independent implementation and evidence review, and two workflow reports. |
 | 2026-12-26 | Issue #15 | ~5 min before CI | Specification and design review, Kiro and Codex verification guide, README updates, and wiki entry drafts. |
 | 2026-12-26 | Issue #20 | ~5 min drafting | Claude Code integration spec, design, instructions and skill setup. Authenticated restart and scoped recall verification pending. |
+| 2026-12-27 | Issue #20 restart verification | ~3 min before review | Verified provider readiness, restricted the effective tool catalog, and matched exact-scope recall across two authenticated Claude Code 2.1.358 print-mode launches. |
