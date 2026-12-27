@@ -28,17 +28,23 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
-      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: runner.os == 'macOS'
         with:
-          python-version: '3.12'
+          enable-cache: false
       - name: Check Bash installer profiles
         if: runner.os != 'Windows'
         run: |
-          python=python3
           if [ "$RUNNER_OS" = Linux ]; then
             export PATH="/usr/bin:$PATH"
             python=/usr/bin/python3
+          else
+            python_runtime=$(mktemp -d "$GITHUB_WORKSPACE/.installer-python.XXXXXXXX")
+            trap 'rm -rf -- "$python_runtime"' EXIT
+            export UV_PYTHON_INSTALL_DIR="$python_runtime"
+            uv --no-config python install --no-bin 3.12
+            python=$(uv --no-config python find --managed-python 3.12)
+            export PATH="$(dirname -- "$python"):$PATH"
           fi
           "$python" -c 'import pathlib, sys; print(sys.version); print(pathlib.Path(sys.executable).resolve()); raise SystemExit(sys.version_info < (3, 11))'
           bash -n install.sh
