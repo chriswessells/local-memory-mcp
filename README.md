@@ -79,7 +79,7 @@ Requires Rust toolchain and a C compiler (for bundled SQLite).
 
 ## MCP Server Configuration
 
-For Kiro CLI steering and setup, see the [Kiro memory integration guide](integrations/kiro/README.md). For Codex CLI setup, see the [Codex memory integration guide](integrations/codex/README.md).
+For Kiro CLI steering and setup, see the [Kiro memory integration guide](integrations/kiro/README.md). For Codex CLI setup, see the [Codex memory integration guide](integrations/codex/README.md). For Claude Code, see the [Claude Code memory integration guide](integrations/claude-code/README.md).
 
 For a project-scoped Codex startup reminder and a comparison of client lifecycle events, see [optional memory lifecycle hooks](docs/memory-lifecycle-hooks.md).
 
