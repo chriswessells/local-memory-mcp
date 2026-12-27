@@ -4,6 +4,10 @@
 
 - MCP initialization now advises clients when to recall scoped context, save a durable decision, correct a record, or answer without using memory.
 
+### Documentation
+
+- Added a [draft design for local CPU embeddings](design/design-local-embeddings.md) ([#40](https://github.com/chriswessells/local-memory-mcp/issues/40)). It proposes saving the complete original text and indexing long memories in overlapping passages so semantic search can find details beyond the model's input limit. Implementation is pending.
+
 ## v0.2.0.1
 
 ### Breaking changes
