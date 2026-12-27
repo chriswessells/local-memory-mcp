@@ -2,6 +2,8 @@
 
 Use the [Codex instructions snippet](AGENTS.md) to make local memory available during ordinary project work. Install the [persistent-memory skill](../../skills/persistent-memory/SKILL.md) if you also want worked procedures for scoped recall, corrections, and handoffs.
 
+For an opt-in project startup reminder, see [optional memory lifecycle hooks](../../docs/memory-lifecycle-hooks.md).
+
 ## Merge the project instructions
 
 1. Open the effective instruction file in the project where you want to use memory. For repository-wide guidance, this is usually the root `AGENTS.md`. Create that file if the project has no instruction file. If that directory already has an `AGENTS.override.md`, edit the override. For a subproject, use its effective instruction file and launch Codex from that subproject. Codex loads global instructions and then walks from the project root down to its working directory, choosing one instruction file per directory. [Codex project instructions](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
