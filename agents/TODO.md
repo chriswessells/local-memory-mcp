@@ -70,6 +70,7 @@
 
 ## Planned — Implementation (per-component, each goes through full workflow)
 
+- [ ] [Issue #40](https://github.com/chriswessells/local-memory-mcp/issues/40) tracks local CPU embeddings for long-term memories. The [draft design](../design/design-local-embeddings.md) covers full-text preservation, passage indexing, and semantic recall.
 - [x] Component 6: Session tools — design (2 review rounds, 2 High resolved), code (24 tests), code review (0 Critical/0 High), merged
 - [x] Component 8: Namespace tools — design (2 review rounds, 1 Critical + 4 High resolved), code (11 tests, pruned to High/Critical paths only), merged
 - [ ] Component 9: MCP server — ✅ done (moved to Completed)
